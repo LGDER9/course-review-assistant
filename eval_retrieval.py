@@ -117,24 +117,28 @@ def main():
         configs = configs[:1]
 
     for set_name, qa in (("精确查询", EXACT), ("改写查询", PARAPHRASE)):
-        print(f"\n{'=' * 72}")
+        print(f"\n{'=' * 84}")
         print(f"  {set_name}（{len(qa)} 题）")
-        print(f"{'=' * 72}")
-        print(f"  {'分词方式':<12}{'噪声过滤':<10}{'Recall@1':>10}{'Recall@3':>10}"
+        print(f"{'=' * 84}")
+        print(f"  {'分词方式':<10}{'噪声过滤':<12}{'同义词':<8}{'Recall@1':>10}{'Recall@3':>10}"
               f"{'MRR':>8}{'平均条数':>10}")
-        print(f"  {'-' * 68}")
+        print(f"  {'-' * 80}")
 
         for mode_name, mode in configs:
             search.TOKENIZER = mode
             for ratio in (0.0, 0.15):
                 search.MIN_RATIO = ratio
-                r1, r3, mrr, avg = evaluate(rows, qa)
-                tag = "关闭" if ratio == 0 else f"低于{int(ratio * 100)}%丢弃"
-                print(f"  {mode_name:<12}{tag:<10}{r1 * 100:9.1f}%{r3 * 100:9.1f}%"
-                      f"{mrr:8.3f}{avg:10.2f}")
+                for use_syn in (False, True):
+                    search.USE_SYNONYMS = use_syn
+                    r1, r3, mrr, avg = evaluate(rows, qa)
+                    tag = "关闭" if ratio == 0 else f"低于{int(ratio * 100)}%丢弃"
+                    syn = "扩写" if use_syn else "—"
+                    print(f"  {mode_name:<10}{tag:<12}{syn:<8}{r1 * 100:9.1f}%{r3 * 100:9.1f}%"
+                          f"{mrr:8.3f}{avg:10.2f}")
 
     search.TOKENIZER = "hybrid"
     search.MIN_RATIO = 0.15
+    search.USE_SYNONYMS = True
 
 
 if __name__ == "__main__":

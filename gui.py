@@ -17,7 +17,9 @@ from pathlib import Path
 import config
 import db
 import demo_data
+import export
 import file_parser
+import grading
 import linker
 import outline
 import paper
@@ -369,8 +371,9 @@ class SearchTab(ttk.Frame):
         actions = tk.Frame(right)
         actions.pack(fill="x", pady=(8, 0))
         ttk.Button(actions, text="加入今日复习", command=self.add_to_review).pack(side="left")
-        ttk.Button(actions, text="标记/取消重点", command=self.toggle_key).pack(side="left", padx=8)
-        ttk.Button(actions, text="删除这条", command=self.delete_current).pack(side="left")
+        ttk.Button(actions, text="编辑这条", command=self.edit_current).pack(side="left", padx=8)
+        ttk.Button(actions, text="标记/取消重点", command=self.toggle_key).pack(side="left")
+        ttk.Button(actions, text="删除这条", command=self.delete_current).pack(side="left", padx=8)
         self.hint = tk.Label(actions, text="", fg=MUTED, bg=BG, font=FONT_SMALL)
         self.hint.pack(side="left", padx=8)
 
@@ -452,6 +455,14 @@ class SearchTab(ttk.Frame):
         db.set_key(kp["id"], 0 if kp["is_key"] else 1)
         self.do_search()
 
+    def edit_current(self):
+        """改章节或正文。机器切出来的东西总有瑕疵，得能手动修。"""
+        kp = self._current()
+        if not kp:
+            messagebox.showinfo("提示", "先在左边选中一条结果。")
+            return
+        EditPointDialog(self, self.app, kp, on_saved=self.do_search)
+
     def delete_current(self):
         """删掉选中的这一条。误导入、重复导入的残渣靠它清理。"""
         kp = self._current()
@@ -487,7 +498,14 @@ class ImportTab(ttk.Frame):
         ttk.Button(actions, text="清理重复条目", command=self.dedupe).pack(side="left", padx=8)
         ttk.Button(actions, text="导入演示数据", command=self.load_demo).pack(side="right")
 
-        self.log = read_only_text(self, height=16)
+        data_bar = tk.Frame(self)
+        data_bar.pack(fill="x", padx=14, pady=(0, 8))
+        tk.Label(data_bar, text="数据：", fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left")
+        ttk.Button(data_bar, text="导出备份…", command=self.backup).pack(side="left")
+        ttk.Button(data_bar, text="从备份恢复…", command=self.restore).pack(side="left", padx=8)
+        ttk.Button(data_bar, text="导出 Anki 卡片…", command=self.export_anki).pack(side="left")
+
+        self.log = read_only_text(self, height=15)
         self.log.pack(fill="both", expand=True, padx=14, pady=(0, 14))
 
     def refresh(self):
@@ -580,6 +598,66 @@ class ImportTab(ttk.Frame):
             self.app.refresh_all()
         else:
             self._log("检查完了，没有重复条目。")
+
+    # ------------------------------------------------ 备份与导出
+    def backup(self):
+        path = filedialog.asksaveasfilename(
+            title="把备份存到哪",
+            initialfile=export.default_backup_name(),
+            defaultextension=".json",
+            filetypes=[("备份文件", "*.json")],
+        )
+        if not path:
+            return
+        try:
+            saved, counts = export.write_backup(path)
+        except Exception as exc:
+            self._log(f"✗ 备份失败：{exc}")
+            return
+        detail = "　".join(f"{name} {count}" for name, count in counts.items())
+        self._log(f"✓ 已备份到 {saved}（{detail}）")
+
+    def restore(self):
+        path = filedialog.askopenfilename(
+            title="选择备份文件", filetypes=[("备份文件", "*.json"), ("所有文件", "*.*")]
+        )
+        if not path:
+            return
+        if not messagebox.askyesno("恢复备份",
+                                   "会作为「副本」导入，不影响现在的书。继续吗？",
+                                   parent=self):
+            return
+        try:
+            books = export.restore(path)
+        except Exception as exc:
+            self._log(f"✗ 恢复失败：{exc}")
+            return
+        if not books:
+            self._log("这个备份里没有可恢复的教材。")
+            return
+        for code, name, kp, ex in books:
+            self._log(f"✓ 已恢复 [{code}] 《{name}》　知识点 {kp} 条　习题 {ex} 道")
+        self.app.reload_books(select=books[0][0])
+
+    def export_anki(self):
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先选择教材。")
+            return
+        path = filedialog.asksaveasfilename(
+            title="导出 Anki 卡片",
+            initialfile=export.default_anki_name(book["book_code"]),
+            defaultextension=".txt",
+            filetypes=[("文本文件", "*.txt")],
+        )
+        if not path:
+            return
+        saved, count = export.write_anki(path, book["id"])
+        if not saved:
+            self._log("这本书还没有知识点，导不出卡片。")
+            return
+        self._log(f"✓ 已导出 {count} 张卡片到 {saved}")
+        self._log("　  Anki 里选「文件 → 导入」，分隔符选制表符，第一列正面、第二列背面。")
 
     def load_demo(self):
         _book, message = demo_data.load_demo(force=True)
@@ -774,15 +852,21 @@ class QuizTab(ttk.Frame):
         if question["qtype"] in ("简答", "论述", "问答"):
             self.mode = "judging"
             self.submit_btn.configure(state="disabled")
+            result = grading.grade(typed, question["answer"])
             self._set_feedback(
                 f"参考答案：{question['answer']}\n"
                 + (f"解析：{question['explanation']}\n" if question["explanation"] else "")
-                + "\n对照一下，你这道题算答对了吗？"
+                + "\n" + grading.describe(result)
             )
-            ttk.Button(self.judge_frame, text="答对了",
-                       command=lambda: self.judge(True)).pack(side="left", pady=4)
-            ttk.Button(self.judge_frame, text="答错了",
-                       command=lambda: self.judge(False)).pack(side="left", padx=8, pady=4)
+            for child in self.judge_frame.winfo_children():
+                child.destroy()
+            tip = "采纳参考判分（%s）" % ("对" if result["correct"] else "错")
+            ttk.Button(self.judge_frame, text=tip,
+                       command=lambda: self.judge(bool(result["correct"]))).pack(side="left", pady=4)
+            ttk.Button(self.judge_frame, text="改判：对",
+                       command=lambda: self.judge(True)).pack(side="left", padx=8, pady=4)
+            ttk.Button(self.judge_frame, text="改判：错",
+                       command=lambda: self.judge(False)).pack(side="left", pady=4)
             return
 
         ok = normalize_answer(typed) == normalize_answer(question["answer"])
@@ -997,6 +1081,64 @@ class PaperWindow(tk.Toplevel):
             return
         Path(path).write_text(self.content, encoding="utf-8")
         messagebox.showinfo("已保存", f"已保存到：\n{path}", parent=self)
+
+
+# ================================================================ 编辑知识点
+class EditPointDialog(tk.Toplevel):
+    """改一条知识点的章节、正文、重点标记。切分总有切歪的时候，得能手动修。"""
+
+    def __init__(self, master, app, kp, on_saved=None):
+        super().__init__(master)
+        self.app = app
+        self.kp = kp
+        self.on_saved = on_saved
+        self.title("编辑知识点")
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.transient(master.winfo_toplevel())
+        self.grab_set()
+
+        wrap = tk.Frame(self, bg=BG)
+        wrap.pack(fill="both", expand=True, padx=18, pady=14)
+
+        head = tk.Frame(wrap, bg=BG)
+        head.pack(fill="x")
+        tk.Label(head, text="章节", bg=BG, font=FONT).pack(side="left")
+        chapters = [row["chapter"] or "未分章" for row in db.chapters_of(self.app.book["id"])]
+        self.chapter_var = tk.StringVar(value=kp["chapter"] or "未分章")
+        ttk.Combobox(head, textvariable=self.chapter_var, values=chapters, width=24,
+                     font=FONT).pack(side="left", padx=6)
+        tk.Label(head, text=f"来源：{page_text(kp)}", bg=BG, fg=MUTED,
+                 font=FONT_SMALL).pack(side="left", padx=8)
+
+        self.key_var = tk.IntVar(value=1 if kp["is_key"] else 0)
+        tk.Checkbutton(head, text="标记为重点", variable=self.key_var, bg=BG,
+                       font=FONT, activebackground=BG).pack(side="right")
+
+        tk.Label(wrap, text="正文", bg=BG, font=FONT).pack(anchor="w", pady=(12, 2))
+        self.body = tk.Text(wrap, height=12, width=66, font=FONT, wrap="word",
+                            relief="flat", padx=8, pady=6,
+                            highlightthickness=1, highlightbackground="#dfe3e8")
+        self.body.pack(fill="both", expand=True)
+        self.body.insert("1.0", kp["content"])
+
+        buttons = tk.Frame(wrap, bg=BG)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text="保存", command=self.save).pack(side="right")
+        ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right", padx=8)
+
+    def save(self):
+        content = self.body.get("1.0", "end").strip()
+        if len(content) < 5:
+            messagebox.showwarning("太短了", "正文至少要有 5 个字。", parent=self)
+            return
+        chapter = self.chapter_var.get().strip() or "未分章"
+        db.update_knowledge(self.kp["id"], chapter=chapter, content=content,
+                            is_key=self.key_var.get())
+        self.destroy()
+        if self.on_saved:
+            self.on_saved()
+        self.app.refresh_all()
 
 
 # ================================================================ 录入习题

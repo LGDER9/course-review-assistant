@@ -290,6 +290,29 @@ def delete_knowledge(kp_id):
         return cur.rowcount > 0
 
 
+def update_knowledge(kp_id, chapter=None, content=None, is_key=None):
+    """
+    改一条知识点的归属章节或正文。只改传进来的字段，没传的保持原样。
+    keyword 拼不出来，所以这里用固定字段名拼 SQL，不接收任意列名。
+    """
+    sets, values = [], []
+    if chapter is not None:
+        sets.append("chapter = ?")
+        values.append(chapter.strip())
+    if content is not None:
+        sets.append("content = ?")
+        values.append(content.strip())
+    if is_key is not None:
+        sets.append("is_key = ?")
+        values.append(int(is_key))
+    if not sets:
+        return False
+    values.append(kp_id)
+    with get_conn() as conn:
+        cur = conn.execute(f"UPDATE knowledge_point SET {', '.join(sets)} WHERE id = ?", values)
+        return cur.rowcount > 0
+
+
 def clear_knowledge(textbook_id):
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM knowledge_point WHERE textbook_id = ?", (textbook_id,))
@@ -316,6 +339,28 @@ def chapters_of(textbook_id):
             " WHERE textbook_id = ? GROUP BY chapter ORDER BY MIN(id)",
             (textbook_id,),
         ).fetchall()
+
+
+def merge_chapters(textbook_id, aliases, target):
+    """
+    把几个写法不同的章节名统一成一个。
+    「第3章 树」和「第三章 树与二叉树」这种，是同一章被不同课件写成了两样，
+    合并后复习重点的章节表才不重复。知识点和习题一起改，返回 (改了几条知识点, 几道题)。
+    """
+    aliases = [name for name in dict.fromkeys(aliases) if name != target]
+    if not aliases:
+        return 0, 0
+    marks = ",".join("?" * len(aliases))
+    with get_conn() as conn:
+        kp = conn.execute(
+            f"UPDATE knowledge_point SET chapter = ? WHERE textbook_id = ? AND chapter IN ({marks})",
+            [target, textbook_id, *aliases],
+        ).rowcount
+        ex = conn.execute(
+            f"UPDATE exercise SET chapter = ? WHERE textbook_id = ? AND chapter IN ({marks})",
+            [target, textbook_id, *aliases],
+        ).rowcount
+    return kp, ex
 
 
 def exercise_chapters(textbook_id):
@@ -427,6 +472,84 @@ def total_attempts(textbook_id=None):
     with get_conn() as conn:
         row = conn.execute(sql, args).fetchone()
         return row["total"] or 0, row["correct"] or 0
+
+
+# ---------------------------------------------------------------- 备份与恢复
+SNAPSHOT_TABLES = ("textbook", "knowledge_point", "exercise", "attempt", "review")
+
+
+def snapshot():
+    """把整库五张表导成普通字典，交给 export.py 写成 JSON。"""
+    with get_conn() as conn:
+        return {
+            table: [dict(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY id")]
+            for table in SNAPSHOT_TABLES
+        }
+
+
+def restore_book(book, knowledge, exercises, attempts, reviews, book_code=None):
+    """
+    把备份里的一本书整本还原，连同复习进度和作答记录。
+    编号已被占用时由调用方给一个新编号（比如加「-副本」）。返回 (新编号, 知识点数, 习题数)。
+    """
+    code = (book_code or book["book_code"]).strip()
+    with get_conn() as conn:
+        if conn.execute("SELECT 1 FROM textbook WHERE book_code = ?", (code,)).fetchone():
+            return None
+        cur = conn.execute(
+            "INSERT INTO textbook (book_code, book_name, author, course_name, created_at)"
+            " VALUES (?,?,?,?,?)",
+            (code, book.get("book_name", code), book.get("author", ""),
+             book.get("course_name", ""), book.get("created_at") or now()),
+        )
+        book_id = cur.lastrowid
+
+        kp_map = {}
+        for kp in knowledge:
+            cur = conn.execute(
+                "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file,"
+                " page_no, is_key, created_at, ease, interval_days, reps, due_date, last_review)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (book_id, kp.get("chapter", ""), kp.get("content", ""),
+                 kp.get("source_file", ""), int(kp.get("page_no") or 0),
+                 int(kp.get("is_key") or 0), kp.get("created_at") or now(),
+                 float(kp.get("ease") or 2.5), int(kp.get("interval_days") or 0),
+                 int(kp.get("reps") or 0), kp.get("due_date") or "",
+                 kp.get("last_review") or ""),
+            )
+            kp_map[kp.get("id")] = cur.lastrowid
+
+        ex_map = {}
+        for ex in exercises:
+            cur = conn.execute(
+                "INSERT INTO exercise (textbook_id, kp_id, chapter, qtype, question, options,"
+                " answer, explanation, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (book_id, kp_map.get(ex.get("kp_id")), ex.get("chapter", ""),
+                 ex.get("qtype", "简答"), ex.get("question", ""), ex.get("options", ""),
+                 ex.get("answer", ""), ex.get("explanation", ""), ex.get("created_at") or now()),
+            )
+            ex_map[ex.get("id")] = cur.lastrowid
+
+        for item in attempts:
+            new_id = ex_map.get(item.get("exercise_id"))
+            if new_id:
+                conn.execute(
+                    "INSERT INTO attempt (exercise_id, user_answer, is_correct, created_at)"
+                    " VALUES (?,?,?,?)",
+                    (new_id, item.get("user_answer", ""), int(item.get("is_correct") or 0),
+                     item.get("created_at") or now()),
+                )
+        for item in reviews:
+            new_id = kp_map.get(item.get("kp_id"))
+            if new_id:
+                conn.execute(
+                    "INSERT INTO review (kp_id, grade, quality, interval_days, ease, created_at)"
+                    " VALUES (?,?,?,?,?,?)",
+                    (new_id, int(item.get("grade") or 3), item.get("quality"),
+                     item.get("interval_days"), item.get("ease"),
+                     item.get("created_at") or now()),
+                )
+    return code, len(knowledge), len(exercises)
 
 
 # ---------------------------------------------------------------- 间隔重复

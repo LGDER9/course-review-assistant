@@ -17,6 +17,8 @@ import re
 import warnings
 from collections import Counter
 
+import synonyms
+
 # jieba 是可选依赖：装了就用真正的中文分词，没装就退回 n-gram 切分。
 # 这样项目在没装任何第三方库的机器上依然能跑，不会因为缺包直接崩。
 try:
@@ -37,6 +39,10 @@ TOKENIZER = "ngram"
 # 目的是把「只碰上一个常见词」的凑数结果挡掉，让返回列表更干净。
 MIN_RATIO = 0.15
 
+# 是否用 synonyms.py 的同义词表扩写查询。
+# 关掉就退回纯关键词匹配，评测脚本会两种都跑一遍，对比数字。
+USE_SYNONYMS = True
+
 # 中文停用词，查询和文档里都过滤掉，避免「的」「是」这类词把分数抬起来
 STOPWORDS = {
     "的", "了", "是", "在", "和", "与", "及", "或", "等", "中", "对", "为", "上", "下",
@@ -55,12 +61,22 @@ KEY_WORDS = [
 _ZH = r"[\u4e00-\u9fff]"
 
 
+def _keep_token(token):
+    """停用词直接丢掉。
+
+    曾经试过把「和中」「时先」这类口语连接词也过滤掉（按首字在虚词表里判断），
+    结果精确题 Recall@1 从 100% 掉到 95.8%——因为「个结」这种跨词的二字组合
+    也被连坐删了。有评测才敢做减法，最后放弃了这个改动。
+    """
+    return bool(token) and token not in STOPWORDS
+
+
 def _tokenize_jieba(text):
     """用 jieba 的搜索引擎模式切词，它会额外给出长词内部的短词，召回更全。"""
     tokens = []
     for word in jieba.cut_for_search(text.lower()):
         word = word.strip()
-        if not word or word in STOPWORDS:
+        if not word or not _keep_token(word):
             continue
         if re.search(_ZH, word):
             if len(word) >= 2:
@@ -87,7 +103,7 @@ def _tokenize_ngram(text):
             tokens.append(seg[i:i + 2])
         for i in range(n - 2):
             tokens.append(seg[i:i + 3])
-    return [t for t in tokens if t not in STOPWORDS]
+    return [t for t in tokens if _keep_token(t)]
 
 
 def _tokenize_hybrid(text):
@@ -115,6 +131,41 @@ def tokenize(text):
         if TOKENIZER == "hybrid":
             return _tokenize_hybrid(text)
     return _tokenize_ngram(text)
+
+
+def _term_tokens(term):
+    """
+    把同义词表里的一个词变成可匹配的词元。
+    两三个字的短词直接当词元（n-gram 切两字词正好能切出来），
+    长词交给 tokenize 正常切；单字没有匹配价值，丢掉。
+    """
+    if not term:
+        return []
+    tokens = []
+    low = term.lower().strip()
+    if 2 <= len(low) <= 4 and low not in STOPWORDS:
+        tokens.append(low)
+    for token in tokenize(low):
+        if token not in tokens and token not in STOPWORDS:
+            tokens.append(token)
+    return tokens
+
+
+def query_weights(query):
+    """
+    查询词元及其权重：原词 1.0，同义词表扩出来的 0.55。
+    返回 dict，键是词元，值是权重。扩写权重低一档，是为了让"原词命中"永远排在
+    "只是意思相近"的前面，不至于扩写反倒把正确答案挤下去。
+    """
+    weights = {}
+    for token in tokenize(query):
+        weights[token] = 1.0
+    if USE_SYNONYMS:
+        for term, weight in synonyms.expansions(query):
+            for token in _term_tokens(term):
+                if token not in weights:
+                    weights[token] = weight
+    return weights
 
 
 def key_score(content):
@@ -145,7 +196,8 @@ def search(knowledge_points, query, top_k=5, min_score=0.0):
     if not query or not knowledge_points:
         return []
 
-    q_tokens = set(tokenize(query))
+    q_weights = query_weights(query)
+    q_tokens = set(q_weights)
     if not q_tokens:
         # 词元切不出来（比如单个汉字），退化为子串匹配
         result = []
@@ -170,21 +222,22 @@ def search(knowledge_points, query, top_k=5, min_score=0.0):
         for token in set(tf.keys()) & q_tokens:
             df[token] += 1
 
+    total_weight = sum(q_weights.values())
     scored = []
     for kp, tf in zip(docs, term_freqs):
         score = 0.0
-        hit = 0
-        for token in q_tokens:
+        hit_weight = 0.0
+        for token, weight in q_weights.items():
             count = tf.get(token, 0)
             if count:
-                hit += 1
+                hit_weight += weight
                 # idf：这个词越少见于其他段落，说明越有区分度
                 idf = math.log((n_docs + 1) / (df[token] + 1)) + 1.0
-                score += (1 + math.log(count)) * idf
+                score += weight * (1 + math.log(count)) * idf
         if score <= 0:
             continue
 
-        coverage = hit / len(q_tokens)          # 查询里的词命中了多少比例
+        coverage = hit_weight / total_weight if total_weight else 0.0   # 加权命中比例
         score *= (0.5 + coverage)                # 覆盖率越高越可信
 
         if query in kp["content"]:               # 整串原样出现，最精准

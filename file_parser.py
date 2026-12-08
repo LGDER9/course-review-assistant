@@ -16,12 +16,31 @@ TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".text"}
 PDF_SUFFIXES = {".pdf"}
 PPT_SUFFIXES = {".pptx"}
 
-# 章节标题的常见写法：第3章 / 第三章 / 3.1 / 一、
+# 章节数字可能是阿拉伯数字，也可能是中文数字
+_NUM = r"[0-9一二三四五六七八九十百零两]+"
+
+# 各种写法的章节标题：第3章 / 第三章 / 第三讲 / 第3部分 / 专题二 / Part 3 / Chapter 3 / 3.1 / 一、/（二）
 CHAPTER_PATTERNS = [
-    re.compile(r"^\s*第\s*[0-9一二三四五六七八九十百]+\s*[章节讲课]"),
-    re.compile(r"^\s*\d{1,2}(\.\d{1,2}){0,2}\s*[、.．)）]?\s*\S"),
-    re.compile(r"^\s*[一二三四五六七八九十]+\s*[、.．]"),
+    re.compile(rf"^第\s*{_NUM}\s*(部分|单元|模块|章|节|讲|课|篇)"),
+    re.compile(rf"^专题\s*{_NUM}"),
+    re.compile(r"^(Part|Chapter|Unit|Module|Lecture|Section)\s*\d+", re.I),
+    re.compile(r"^\d{1,2}(\.\d{1,2}){0,2}\s*[、.．)）]?\s*\S"),
+    re.compile(rf"^[（(]\s*[一二三四五六七八九十]{{1,3}}\s*[）)]"),
+    re.compile(rf"^[一二三四五六七八九十]{{1,3}}\s*[、.．]"),
 ]
+
+# 英文标题前缀统一成中文写法，中英混排的课件章节才排得齐
+EN_PREFIX = {
+    "chapter": "第{}章",
+    "part": "第{}部分",
+    "section": "第{}节",
+    "unit": "第{}单元",
+    "module": "第{}模块",
+    "lecture": "第{}讲",
+}
+
+_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 
 # 这些看起来像标题、其实是日期或页码，不能当章节
 NOT_CHAPTER = [
@@ -29,6 +48,95 @@ NOT_CHAPTER = [
     re.compile(r"^\s*\d{1,3}\s*$"),          # 纯数字，页码
     re.compile(r"^\s*[（(]?\s*第?\s*\d+\s*[页版]\s*[）)]?\s*$"),
 ]
+
+
+def _cn_to_int(text):
+    """把「三」「十一」「二十」这类中文数字转成整数，已经是数字就直接取。"""
+    text = text.strip()
+    if text.isdigit():
+        return int(text)
+    if "百" in text:
+        left, _, right = text.partition("百")
+        hundreds = _CN_DIGITS.get(left, 1) if left else 1
+        rest = _cn_to_int(right) if right else 0
+        return hundreds * 100 + rest
+    if "十" in text:
+        left, _, right = text.partition("十")
+        tens = _CN_DIGITS.get(left, 1) if left else 1
+        ones = _CN_DIGITS.get(right, 0) if right else 0
+        return tens * 10 + ones
+    if len(text) == 1:
+        return _CN_DIGITS.get(text, 0)
+    return 0
+
+
+def normalize_chapter(title):
+    """
+    把章节标题统一成一种写法，方便同一门课的多个课件排在一起：
+        第三章 线性表        → 第3章 线性表
+        第 3 章  线性表      → 第3章 线性表
+        第三讲 树            → 第3讲 树
+        Chapter 3 Trees     → 第3章 Trees
+        专题二 综合应用      → 专题2 综合应用
+        3.1 线性表的定义     → 3.1 线性表的定义（保持不变）
+    认不出来就原样返回，不会把正文改坏。
+    """
+    # 去掉包在外面的方括号/圆括号，但保留「（二）栈」里表示序号的括号
+    text = title.strip().strip(" 　")
+    text = re.sub(r"[【\[]\s*([^】\]]+?)\s*[】\]]", r"\1", text)
+    text = text.strip(" 　:：-—")
+    if not text:
+        return title
+    # 日期原样返回，别被下面的数字规则改坏（2019 年 → 20 19 年）
+    if re.match(r"^\d{4}\s*年", text):
+        return title
+
+    match = re.match(rf"^第\s*({_NUM})\s*(部分|单元|模块|章|节|讲|课|篇)", text)
+    if match:
+        rest = text[match.end():].strip(" 　:：-—")
+        number = _cn_to_int(match.group(1))
+        head = f"第{number}{match.group(2)}"
+        return f"{head} {rest}".strip()
+
+    match = re.match(rf"^专题\s*({_NUM})", text)
+    if match:
+        rest = text[match.end():].strip(" 　:：-—")
+        return f"专题{_cn_to_int(match.group(1))} {rest}".strip()
+
+    match = re.match(r"^(Part|Chapter|Unit|Module|Lecture|Section)\s*(\d+)", text, re.I)
+    if match:
+        rest = text[match.end():].strip(" 　:：-—")
+        head = EN_PREFIX[match.group(1).lower()].format(int(match.group(2)))
+        return f"{head} {rest}".strip()
+
+    match = re.match(r"^(\d{1,2}(?:\.\d{1,2}){0,2})\s*[、.．)）]?\s*(.*)$", text)
+    if match and match.group(2).strip() and _numeric_heading_ok(text):
+        return f"{match.group(1)} {match.group(2).strip()}"
+
+    # 「一、绪论」「（二）栈」这种标号，只把全角标点换成半角
+    text = re.sub(r"^([一二三四五六七八九十]{1,3})\s*[．.]\s*", r"\1、", text)
+    text = re.sub(r"^[（(]\s*([一二三四五六七八九十]{1,3})\s*[）)]\s*", r"（\1）", text)
+    return text
+
+
+def chapter_key(chapter):
+    """
+    章节的分组键：同一章的不同写法得到同一个键，用来提示「这两章可能是同一个」。
+        「第3章 树」和「第三章 树与二叉树」 → 都是 第3章
+        「3.1 线性表的定义」 → 3.1（小节不合并，只合并同级）
+    认不出来就用原章节名当键。
+    """
+    name = normalize_chapter(chapter or "")
+    match = re.match(rf"^第(\d+)(部分|单元|模块|章|节|讲|课|篇)", name)
+    if match:
+        return f"第{match.group(1)}{match.group(2)}"
+    match = re.match(r"^专题(\d+)", name)
+    if match:
+        return f"专题{match.group(1)}"
+    match = re.match(r"^(\d{1,2}(?:\.\d{1,2}){0,2})\b", name)
+    if match:
+        return match.group(1)
+    return name
 
 
 # ---------------------------------------------------------------- 读文件
@@ -127,6 +235,9 @@ def _merge_cjk_space(text):
 
 def _normalize(text):
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # 有些 PDF 的字体映射会把「第一章　总则」里的空白提成一个怪字，
+    # 变成「第一章摇 总则」。章号后面紧跟一个字再跟空白的，基本就是这种错位，去掉它。
+    text = re.sub(rf"(第\s*{_NUM}\s*[章节讲课篇])[\u4e00-\u9fff](?=[ \t　])", r"\1", text)
     # 把各种横向空白（普通空格、全角空格、不换行空格等）统一成一个半角空格
     text = re.sub(r"[^\S\n]+", " ", text)
     # 有些 PDF 的文字层会在每个汉字之间插入空格，例如「共 青 团 中 央」，
@@ -155,20 +266,72 @@ def _split_long(block, max_len=500):
     return chunks
 
 
+def _numeric_heading_ok(text):
+    """
+    「3. 栈是只允许在一端插入和删除的线性表」这种，是正文里带编号的一句话，不是章节。
+    去掉编号后还剩一长句、或者带逗号句号的，就不认。
+    """
+    rest = re.sub(r"^\d{1,2}(?:\.\d{1,2}){0,2}\s*[、.．)）]?\s*", "", text)
+    if not rest:
+        return True
+    return len(rest) <= 18 and not re.search(r"[，。；！？]", rest)
+
+
+def is_section_title(line):
+    """
+    小节级标题：「3.1 栈的定义」「第 3 节 栈」。
+    它只用来把上下两段切开，不切换所属章节——否则一门课六章会被拆成几十个「章」，
+    复习重点的章节表就没法看了。课件里根本没写章标题时，才退而用它当章节。
+    """
+    text = line.strip().strip("　")
+    if not text or len(text) > 30 or text[-1] in "。？！；，":
+        return False
+    if re.match(r"^\d{1,2}\.\d{1,2}", text):
+        return _numeric_heading_ok(text)
+    return bool(re.match(rf"^第\s*{_NUM}\s*节", text))
+
+
+def _heading_ok(text):
+    """
+    标题不会太长，「一、决定论的真正问题：它把"谁在决定"给藏起来了」这种带冒号的长句
+    其实是正文里的观点，被当成章会让章节表变成一堆碎条目。
+    冒号/逗号前面超过 6 个字的，就不当标题（「第3章：线性表」这种仍认）。
+    """
+    for sep in ("：", ":", "，", ","):
+        pos = text.find(sep)
+        if pos > 6:
+            return False
+    # 标题里不会出现句号分号，「（一）政治思想上先进。坚持…」是在讲条款，不是章名
+    if "。" in text or "；" in text or ";" in text:
+        return False
+    return True
+
+
 def detect_chapter(line, current):
-    """判断这一行是不是章节标题，是就返回它，否则返回原章节。"""
-    stripped = line.strip()
+    """判断这一行是不是章节标题，是就返回归一后的章节名，否则返回原章节。"""
+    stripped = line.strip().strip("　")
     if not stripped or len(stripped) > 30:
+        return current
+    # 以句末标点结尾的都是在说事，不是标题
+    if stripped[-1] in "。？！；，":
         return current
     for pattern in NOT_CHAPTER:
         if pattern.match(stripped):
             return current
-    for pattern in CHAPTER_PATTERNS:
-        if pattern.match(stripped) and not stripped.endswith("。"):
-            return stripped
     # 「第 3 页」这类页码标记不算章节
-    if re.match(r"^（第\s*\d+\s*页）$", stripped):
+    if re.match(r"^[（(]第\s*\d+\s*页[）)]$", stripped):
         return current
+    if not _heading_ok(stripped):
+        return current
+
+    # 【第4章】图 这种带方括号的，去掉括号再试一次
+    probe = re.sub(r"^[【\[]\s*", "", stripped)
+    for pattern in CHAPTER_PATTERNS:
+        if not (pattern.match(stripped) or pattern.match(probe)):
+            continue
+        if probe[0].isdigit() and not _numeric_heading_ok(probe):
+            return current
+        return normalize_chapter(stripped)
     return current
 
 
@@ -236,11 +399,18 @@ def split_points(text, min_len=20, max_len=500):
             page = int(page_match.group(1))
             continue
 
+        # 小节标题（3.1 / 第3节）只切成两段，不换章节；标题本身也不进正文。
+        # 这一步必须放在章节识别之前，否则 3.1 会先把章名顶掉。
+        if chapter != "未分章" and is_section_title(stripped):
+            flush()
+            continue
+
         new_chapter = detect_chapter(stripped, chapter)
         if new_chapter != chapter:
             flush()
             chapter = new_chapter
             continue
+
         buffer.append(stripped)
 
     flush()

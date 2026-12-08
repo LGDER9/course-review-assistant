@@ -14,6 +14,7 @@ main.py —— 课程复习助手 · 主程序
     5  习题练习      录入题目、随机抽题、自动判分、错题本
     6  学习统计      各章正确率，找出薄弱章节
     7  AI 增强       可选，未配置密钥也能正常用其它功能
+    8  数据维护      整库备份 / 恢复 / 导出 Anki 卡片 / 编辑知识点
 """
 
 import json
@@ -25,7 +26,9 @@ import ai_helper
 import config
 import db
 import demo_data
+import export
 import file_parser
+import grading
 import linker
 import outline
 import paper
@@ -156,23 +159,8 @@ def require_book():
 
 # ================================================================ 1 今日复习
 def guess_title(content):
-    """
-    从正文里猜一个提示词，当卡片的正面。
-    大多数知识点是「术语 + 是/指/：+ 解释」的结构，取术语那一截当提示刚好，
-    既能提示考的是哪个概念，又不至于把答案抖出来。猜不出来就截前 14 个字。
-    """
-    text = content.strip()
-    # 注意不要用「指」当分隔符，"指针" 会把词切断；单个字的术语（如「栈」）反而是最好的提示
-    match = re.match(r"^(.{1,16}?)(是|：|:|，|,|。|通过|利用|采用)", text)
-    if match and match.group(1).strip():
-        title = match.group(1).strip()
-        # 「栈的典型应用有：」这种，切完会留个「有」字，读着别扭，去掉
-        for tail in ("有", "为", "包括", "如下", "即", "则", "是指"):
-            if len(title) > len(tail) + 1 and title.endswith(tail):
-                title = title[:-len(tail)]
-                break
-        return title
-    return text[:14]
+    """从正文里猜一个提示词，当卡片的正面。实现放在 outline.py，图形界面和导出也用它。"""
+    return outline.hint_of(content)
 
 
 def menu_review():
@@ -464,6 +452,7 @@ def menu_import():
         print("  3. 手动粘贴一段文字")
         print("  4. 查看已导入资料")
         print("  5. 清理重复条目（以前重复导入留下的）")
+        print("  6. 合并写法不同的章节")
         print("  0. 返回主菜单")
 
         choice = ask("\n请选择：")
@@ -479,8 +468,57 @@ def menu_import():
             show_materials(book)
         elif choice == "5":
             dedupe_flow(book)
+        elif choice == "6":
+            merge_chapters_flow(book)
         else:
             print("没有这个选项。")
+
+
+def merge_chapters_flow(book):
+    """
+    同一章被写成「第3章 树」和「第三章 树与二叉树」，理应在同一行统计。
+    这里按归一后的编号分组，找出重复的，让人挑一个名字合并。
+    """
+    rows = db.chapters_of(book["id"])
+    if len(rows) < 2:
+        print("\n章数太少，没有什么可合并的。")
+        pause()
+        return
+
+    groups = {}
+    for row in rows:
+        groups.setdefault(file_parser.chapter_key(row["chapter"]), []).append(row)
+
+    duplicated = {key: items for key, items in groups.items() if len(items) > 1}
+    if not duplicated:
+        print(f"\n检查了 {len(rows)} 个章节，没有发现同一章的不同写法。")
+        pause()
+        return
+
+    print("\n下面这些看起来是同一章，被写成了不同名字：")
+    for index, (key, items) in enumerate(duplicated.items(), start=1):
+        names = "　/　".join(f"{item['chapter']}（{item['cnt']} 条）" for item in items)
+        print(f"  {index}. {names}")
+
+    pick = ask("\n合并第几组（回车取消）：")
+    if not pick.isdigit() or not (1 <= int(pick) <= len(duplicated)):
+        return
+
+    items = list(duplicated.values())[int(pick) - 1]
+    print("\n用哪个名字？（直接回车保留最长的那个，通常信息更全）")
+    longest = max(items, key=lambda item: len(item["chapter"]))["chapter"]
+    for index, item in enumerate(items, start=1):
+        print(f"  {index}. {item['chapter']}")
+    name_pick = ask(f"输入序号（回车用「{longest}」）：")
+    if name_pick.isdigit() and 1 <= int(name_pick) <= len(items):
+        target = items[int(name_pick) - 1]["chapter"]
+    else:
+        target = longest
+
+    aliases = [item["chapter"] for item in items]
+    kp, ex = db.merge_chapters(book["id"], aliases, target)
+    print(f"\n已合并到「{target}」：知识点 {kp} 条、习题 {ex} 道改了章节。")
+    pause()
 
 
 def dedupe_flow(book):
@@ -1017,7 +1055,8 @@ def quiz_flow(book):
         return
 
     questions = db.random_exercises(book["id"], limit=size, chapter=chapter)
-    print(f"\n开始自测，共 {len(questions)} 道。简答题输入后自己判分。\n")
+    print(f"\n开始自测，共 {len(questions)} 道。"
+          "简答题会先给一个「关键词覆盖度」参考分，你还可以改判。\n")
 
     correct = 0
     for index, question in enumerate(questions, start=1):
@@ -1038,7 +1077,17 @@ def quiz_flow(book):
             print(f"\n参考答案：{question['answer']}")
             if question["explanation"]:
                 print(f"解析：{question['explanation']}")
-            is_correct = 1 if confirm("自评：答对了吗？(y/n) ") else 0
+            result = grading.grade(answer, question["answer"])
+            print()
+            print(grading.describe(result))
+            choice = ask(f"\n按参考判为「{result['verdict']}」：直接回车采纳，"
+                         "输入 y 判对 / n 判错：")
+            if choice is not None and choice.lower() in ("y", "是", "1"):
+                is_correct = 1
+            elif choice is not None and choice.lower() in ("n", "否", "0"):
+                is_correct = 0
+            else:
+                is_correct = result["correct"]
         else:
             ok = normalize_answer(answer) == normalize_answer(question["answer"])
             is_correct = 1 if ok else 0
@@ -1313,6 +1362,147 @@ def menu_ai():
         pause()
 
 
+# ================================================================ 9 数据维护
+def menu_data():
+    title("9. 数据维护（备份 / 恢复 / 导出）")
+    print("  1. 导出整库备份（JSON，换电脑或误删时用）")
+    print("  2. 从备份恢复（恢复成副本，不会覆盖现在的数据）")
+    print("  3. 导出 Anki 卡片（手机上也能背）")
+    print("  4. 编辑某条知识点（章节 / 正文 / 重点标记）")
+    print("  0. 返回主菜单")
+
+    choice = ask("\n请选择：")
+    if choice is None or choice == "0":
+        return
+    if choice == "1":
+        backup_flow()
+    elif choice == "2":
+        restore_flow()
+    elif choice == "3":
+        anki_flow()
+    elif choice == "4":
+        edit_knowledge_flow()
+    else:
+        print("没有这个选项。")
+
+
+def backup_flow():
+    try:
+        path, counts = export.write_backup()
+    except Exception as exc:
+        print(f"\n备份失败：{exc}")
+        pause()
+        return
+    print(f"\n已备份到：{path}")
+    print("各表条数：" + "　".join(f"{name} {count}" for name, count in counts.items()))
+    print("这个文件可以直接拷走，换电脑后在第 2 项里恢复。")
+    pause()
+
+
+def restore_flow():
+    path = clean_path(ask("\n备份文件路径（可以把文件拖进来）："))
+    if not path:
+        return
+    try:
+        books = export.restore(path)
+    except FileNotFoundError:
+        print("找不到这个文件。")
+        pause()
+        return
+    except Exception as exc:
+        print(f"恢复失败：{exc}")
+        pause()
+        return
+    if not books:
+        print("这个备份里没有教材，或者编号都冲突。")
+        pause()
+        return
+    print()
+    for code, name, kp, ex in books:
+        print(f"已恢复：[{code}] 《{name}》　知识点 {kp} 条　习题 {ex} 道")
+    print("复习进度和作答记录也一起恢复了。")
+    pause()
+
+
+def anki_flow():
+    book = require_book()
+    if not book:
+        return
+    chapters = [row["chapter"] for row in db.chapters_of(book["id"])]
+    chapter = None
+    if chapters:
+        print("\n导出范围：0. 全书")
+        for index, name in enumerate(chapters, start=1):
+            print(f"  {index}. {name or '未分章'}")
+        pick = ask("选择（回车默认全书）：")
+        if pick.isdigit() and 1 <= int(pick) <= len(chapters):
+            chapter = chapters[int(pick) - 1]
+
+    path = BASE_DIR / "data" / export.default_anki_name(book["book_code"])
+    try:
+        saved, count = export.write_anki(path, book["id"], chapter)
+    except Exception as exc:
+        print(f"导出失败：{exc}")
+        pause()
+        return
+    if not saved:
+        print("这个范围里没有知识点。")
+        pause()
+        return
+    print(f"\n已导出 {count} 张卡片：{saved}")
+    print("用法：Anki → 文件 → 导入 → 选这个 txt，字段分隔符选「制表符」，")
+    print("第一列当正面、第二列当背面、第三列当标签。")
+    pause()
+
+
+def edit_knowledge_flow():
+    book = require_book()
+    if not book:
+        return
+    rows = db.list_knowledge(book["id"])
+    if not rows:
+        print("\n这本书还没有知识点。")
+        pause()
+        return
+
+    print()
+    for index, row in enumerate(rows, start=1):
+        flag = "★" if row["is_key"] else "　"
+        print(f"{index:>3}. {flag}[{row['chapter'] or '未分章'}] {row['content'][:44]}…")
+
+    choice = ask("\n改第几条（回车取消）：")
+    if not choice.isdigit() or not (1 <= int(choice) <= len(rows)):
+        return
+    target = rows[int(choice) - 1]
+
+    print("\n  1. 改章节")
+    print("  2. 改正文")
+    print("  3. 切换重点标记")
+    field = ask("改什么（回车取消）：")
+    if field == "1":
+        print("现有章节：" + "、".join(row["chapter"] or "未分章"
+                                     for row in db.chapters_of(book["id"])))
+        value = ask(f"新章节（现在是「{target['chapter'] or '未分章'}」）：")
+        if not value:
+            return
+        db.update_knowledge(target["id"], chapter=value)
+        print(f"已改到「{value}」。")
+    elif field == "2":
+        print(f"\n现在的正文：\n{target['content']}")
+        value = ask("\n新的正文（整条替换，回车取消）：")
+        if not value:
+            return
+        db.update_knowledge(target["id"], content=value)
+        print("正文已更新。")
+    elif field == "3":
+        new_flag = 0 if target["is_key"] else 1
+        db.update_knowledge(target["id"], is_key=new_flag)
+        print("已标记为重点。" if new_flag else "已取消重点标记。")
+    else:
+        return
+    pause()
+
+
 # ================================================================ 主程序
 def banner():
     print()
@@ -1347,6 +1537,7 @@ def main_menu():
         print("  6. 习题练习")
         print("  7. 学习统计")
         print("  8. AI 增强（可选）")
+        print("  9. 数据维护（备份 / 恢复 / 导出）")
         print("  0. 退出")
 
         choice = ask("\n请选择：")
@@ -1369,8 +1560,10 @@ def main_menu():
             menu_stats()
         elif choice == "8":
             menu_ai()
+        elif choice == "9":
+            menu_data()
         else:
-            print("没有这个选项，请输入 0-8。")
+            print("没有这个选项，请输入 0-9。")
 
 
 def main():
