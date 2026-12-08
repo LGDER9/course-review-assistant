@@ -254,3 +254,78 @@ def parse_file_to_points(path, min_len=20):
         return [], message
     points = split_points(text, min_len=min_len)
     return points, f"{message}，切出 {len(points)} 条知识点"
+
+
+# ---------------------------------------------------------------- 覆盖率检查
+def page_stats(text):
+    """
+    按页统计 (字符数, 有效行数)，返回 {页码: (字符数, 行数)}。
+    纯 txt 没有页码标记，返回空字典。
+    """
+    stats = {}
+    page = 0
+    for line in _normalize(text).split("\n"):
+        stripped = line.strip()
+        match = re.match(r"^[（(]第\s*(\d+)\s*页[）)]$", stripped)
+        if match:
+            page = int(match.group(1))
+            stats.setdefault(page, (0, 0))
+            continue
+        if page:
+            chars, lines = stats.get(page, (0, 0))
+            stats[page] = (chars + len(stripped), lines + (1 if stripped else 0))
+    return stats
+
+
+def page_coverage(text, points, min_chars=5, short_chars=60, short_lines=3):
+    """
+    检查有没有"这页明明有字，却没切出任何知识点"的情况。
+
+    返回 dict：
+        pages     总页数（没有页码信息时为 0）
+        blank     几乎没提取到文字的页码（图片页、扫描页，需要 OCR）
+        short     有字但只有几行的页码（封面、目录、章节过渡页，属于正常）
+        lost      有字而且不少、却没产出知识点的页码（这种才要人工核对）
+
+    故意把 short 和 lost 分开：一页只写着「CHAPTER 03 / 第三节 人工智能的双刃剑」
+    本来就切不出知识点，不能和"整页正文都丢了"混在一起报警，否则每次导入都在喊狼来了。
+    """
+    stats = page_stats(text)
+    if not stats:
+        return {"pages": 0, "blank": [], "short": [], "lost": []}
+
+    produced = {item[2] for item in points if len(item) > 2 and item[2]}
+    blank, short, lost = [], [], []
+    for page, (chars, lines) in sorted(stats.items()):
+        if chars < min_chars:
+            blank.append(page)
+        elif page in produced:
+            continue
+        elif chars < short_chars or lines <= short_lines:
+            short.append(page)
+        else:
+            lost.append(page)
+    return {"pages": len(stats), "blank": blank, "short": short, "lost": lost}
+
+
+def describe_coverage(report, limit=8):
+    """把覆盖率结果写成人话，给命令行和图形界面直接用。没有页码就返回空串。"""
+    if not report or not report["pages"]:
+        return ""
+
+    def listing(pages):
+        text = "、".join(map(str, pages[:limit]))
+        return text + (" 等" if len(pages) > limit else "")
+
+    parts = []
+    if report["blank"]:
+        parts.append(f"第 {listing(report['blank'])} 页几乎没提到文字"
+                     "（图片页或扫描页需要先做 OCR）")
+    if report["short"]:
+        parts.append(f"第 {listing(report['short'])} 页内容很短，多半是封面、目录或章节过渡页")
+    if report["lost"]:
+        parts.append(f"第 {listing(report['lost'])} 页文字不少却没切出知识点，建议打开原文件核对")
+
+    if not parts:
+        return f"{report['pages']} 页都切出了内容，没有漏页。"
+    return "；".join(parts)

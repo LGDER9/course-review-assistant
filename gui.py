@@ -542,6 +542,9 @@ class ImportTab(ttk.Frame):
             skipped_total += skipped
             note = f"，跳过 {skipped} 条重复" if skipped else ""
             self._log(f"  ✓ {message}，切出 {len(points)} 条知识点，入库 {count} 条{note}")
+            coverage = file_parser.describe_coverage(file_parser.page_coverage(text, points))
+            if coverage:
+                self._log(f"    覆盖率检查：{coverage}")
 
         if total or skipped_total:
             summary = f"—— 完成，本次共新增 {total} 条"

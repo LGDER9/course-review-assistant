@@ -529,10 +529,15 @@ def import_file_flow(book):
         return
 
     print("正在解析…")
-    points, message = file_parser.parse_file_to_points(path)
+    text, message = file_parser.extract_any(path)
     print(message)
+    if not text:
+        print("没有提取到文字。PDF / PPT 如果是纯图片，需要先做文字识别。")
+        return
+    points = file_parser.split_points(text)
+    print(f"切出 {len(points)} 条知识点")
     if not points:
-        print("没有切出有效内容。PDF / PPT 如果是纯图片，需要先做文字识别。")
+        print("没有切出有效内容。可能是内容都太短（低于 20 字），或者整篇都是图片。")
         return
 
     print(f"\n预览前 3 条：")
@@ -541,6 +546,13 @@ def import_file_flow(book):
         page = item[2] if len(item) > 2 else 0
         where = f" 第{page}页" if page else ""
         print(f"  · [{chapter}{where}] {content[:60]}…")
+
+    # 覆盖率检查：哪几页有字却一条也没切出来
+    note = file_parser.describe_coverage(file_parser.page_coverage(text, points))
+    if note:
+        print(f"\n覆盖率检查：{note}")
+        print("（这一项只是提醒，封面、目录页本来就不会产出知识点）")
+
     if not confirm(f"\n共 {len(points)} 条，确认导入？(y/n) "):
         print("已取消。")
         return
@@ -575,19 +587,28 @@ def import_folder_flow(book):
 
     total = 0
     skipped_all = 0
+    leaky = []
     for item in files:
-        points, message = file_parser.parse_file_to_points(item)
+        text, message = file_parser.extract_any(item)
+        points = file_parser.split_points(text) if text else []
         if points:
             count, skipped = _save_points(book, points, item.name)
             total += count
             skipped_all += skipped
             note = f"，跳过 {skipped} 条重复" if skipped else ""
             print(f"  {item.name}：{len(points)} 条，入库 {count} 条{note}")
+            report = file_parser.page_coverage(text, points)
+            if report["pages"] and (report["short"] or report["blank"] or report["lost"]):
+                leaky.append((item.name, report))
         else:
             print(f"  {item.name}：跳过（{message}）")
     print(f"\n合计导入 {total} 条知识点。")
     if skipped_all:
         print(f"另有 {skipped_all} 条重复内容被跳过。")
+    if leaky:
+        print("\n覆盖率提醒（不影响导入，仅供参考）：")
+        for name, report in leaky:
+            print(f"  {name}：{file_parser.describe_coverage(report)}")
 
 
 def import_manual_flow(book):
