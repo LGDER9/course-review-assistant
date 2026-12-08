@@ -14,7 +14,36 @@ search.py —— 检索与重点提取（只用标准库，不依赖任何第三
 
 import math
 import re
+import warnings
 from collections import Counter
+
+# jieba 是可选依赖：装了就用真正的中文分词，没装就退回 n-gram 切分。
+# 这样项目在没装任何第三方库的机器上依然能跑，不会因为缺包直接崩。
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")      # jieba 自带一个 Python 3.13 的转义警告，屏蔽掉
+        import jieba
+        jieba.setLogLevel(60)                # 关掉「Building prefix dict」那行日志
+    _HAS_JIEBA = True
+except Exception:
+    _HAS_JIEBA = False
+
+# 分词方式，可选 ngram / jieba / hybrid。
+# 默认 ngram：跑过 eval_retrieval.py 的评测，jieba 在精确查询上略降、改写查询上略升，
+# 总数打平，所以不值得为此引入依赖。装了 jieba 想对比，改这一行或跑评测脚本即可。
+TOKENIZER = "ngram"
+
+# 相关性下限：分数低于最高分这个比例的结果直接丢弃。
+# 目的是把「只碰上一个常见词」的凑数结果挡掉，让返回列表更干净。
+MIN_RATIO = 0.15
+
+# 中文停用词，查询和文档里都过滤掉，避免「的」「是」这类词把分数抬起来
+STOPWORDS = {
+    "的", "了", "是", "在", "和", "与", "及", "或", "等", "中", "对", "为", "上", "下",
+    "有", "个", "这", "那", "什么", "怎么", "如何", "哪些", "多少", "一个", "可以",
+    "我们", "你们", "就是", "以及", "所以", "因为", "但是", "如果", "这个", "那个",
+    "进行", "能够", "需要", "使用", "具有", "一种", "不是", "没有", "时候",
+}
 
 # 出现这些词，说明这一段很可能是老师划的重点
 KEY_WORDS = [
@@ -26,10 +55,23 @@ KEY_WORDS = [
 _ZH = r"[\u4e00-\u9fff]"
 
 
-def tokenize(text):
-    """把一段文本切成检索用的词元列表。"""
-    if not text:
-        return []
+def _tokenize_jieba(text):
+    """用 jieba 的搜索引擎模式切词，它会额外给出长词内部的短词，召回更全。"""
+    tokens = []
+    for word in jieba.cut_for_search(text.lower()):
+        word = word.strip()
+        if not word or word in STOPWORDS:
+            continue
+        if re.search(_ZH, word):
+            if len(word) >= 2:
+                tokens.append(word)
+        elif re.fullmatch(r"[a-z0-9_]{2,}", word):
+            tokens.append(word)
+    return tokens
+
+
+def _tokenize_ngram(text):
+    """没有 jieba 时的保底方案：中文切成二字词 + 三字词。"""
     text = text.lower()
     tokens = []
 
@@ -45,7 +87,34 @@ def tokenize(text):
             tokens.append(seg[i:i + 2])
         for i in range(n - 2):
             tokens.append(seg[i:i + 3])
+    return [t for t in tokens if t not in STOPWORDS]
+
+
+def _tokenize_hybrid(text):
+    """
+    jieba 切出的词 + n-gram 切出的二字三字词，取并集。
+    jieba 能切出「循环队列」这种完整术语，n-gram 能保住「队满」「判空」这类搭配，
+    合起来比单独用任一种都稳。
+    """
+    tokens = _tokenize_jieba(text)
+    seen = set(tokens)
+    for token in _tokenize_ngram(text):
+        if token not in seen:
+            seen.add(token)
+            tokens.append(token)
     return tokens
+
+
+def tokenize(text):
+    """把一段文本切成检索用的词元列表。"""
+    if not text:
+        return []
+    if _HAS_JIEBA:
+        if TOKENIZER == "jieba":
+            return _tokenize_jieba(text)
+        if TOKENIZER == "hybrid":
+            return _tokenize_hybrid(text)
+    return _tokenize_ngram(text)
 
 
 def key_score(content):
@@ -129,6 +198,12 @@ def search(knowledge_points, query, top_k=5, min_score=0.0):
             scored.append((score, coverage, kp))
 
     scored.sort(key=lambda item: item[0], reverse=True)
+
+    # 分数明显低于榜首的，多半只是碰巧共用一个常见词，直接丢掉
+    if scored and MIN_RATIO > 0 and len(scored) > 1:
+        cutoff = scored[0][0] * MIN_RATIO
+        scored = [item for item in scored if item[0] >= cutoff]
+
     return scored[:top_k]
 
 
