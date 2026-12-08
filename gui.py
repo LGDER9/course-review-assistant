@@ -19,6 +19,7 @@ import db
 import demo_data
 import file_parser
 import linker
+import outline
 import paper
 import search
 from main import _save_points, guess_title, normalize_answer, page_text
@@ -40,10 +41,10 @@ SUPPORTED = (".txt", ".md", ".pdf", ".pptx")
 
 
 # ================================================================ 小工具
-def read_only_text(parent, height=8, bg=CARD, **kw):
+def read_only_text(parent, height=8, bg=CARD, wrap="word", **kw):
     """只读文本框：平时不能编辑，需要写入时临时打开。"""
     widget = tk.Text(
-        parent, height=height, wrap="word", font=FONT, bg=bg,
+        parent, height=height, wrap=wrap, font=FONT, bg=bg,
         relief="flat", padx=10, pady=8, highlightthickness=0, **kw
     )
     widget.configure(state="disabled")
@@ -101,6 +102,7 @@ class App(tk.Tk):
         self.tab_search = SearchTab(self.notebook, self)
         self.tab_import = ImportTab(self.notebook, self)
         self.tab_quiz = QuizTab(self.notebook, self)
+        self.tab_focus = FocusTab(self.notebook, self)
         self.tab_stats = StatsTab(self.notebook, self)
 
         for tab, label in (
@@ -108,6 +110,7 @@ class App(tk.Tk):
             (self.tab_search, "  知识点检索  "),
             (self.tab_import, "  资料导入  "),
             (self.tab_quiz, "  习题练习  "),
+            (self.tab_focus, "  复习重点  "),
             (self.tab_stats, "  学习统计  "),
         ):
             self.notebook.add(tab, text=label)
@@ -149,7 +152,7 @@ class App(tk.Tk):
 
     def refresh_all(self):
         for tab in (self.tab_review, self.tab_search, self.tab_import,
-                    self.tab_quiz, self.tab_stats):
+                    self.tab_quiz, self.tab_focus, self.tab_stats):
             try:
                 tab.refresh()
             except Exception as exc:      # 单个页签出错不影响其它页
@@ -606,6 +609,13 @@ class QuizTab(ttk.Frame):
         self.progress_label = tk.Label(top, text="", fg=MUTED, bg=BG, font=FONT)
         self.progress_label.pack(side="right")
 
+        tools = tk.Frame(self)
+        tools.pack(fill="x", padx=14, pady=(0, 2))
+        ttk.Button(tools, text="录入习题…", command=self.add_exercise).pack(side="left")
+        ttk.Button(tools, text="错题本…", command=self.open_wrong_book).pack(side="left", padx=8)
+        tk.Label(tools, text="题库不够时在这里补录；做错的题会进错题本。",
+                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=6)
+
         card = tk.Frame(self, bg=CARD, highlightbackground="#dfe3e8", highlightthickness=1)
         card.pack(fill="both", expand=True, padx=14, pady=8)
 
@@ -669,6 +679,20 @@ class QuizTab(ttk.Frame):
                                 "演示数据里自带了 14 道题，可以先点「资料导入」→「导入演示数据」。")
             return
         PaperDialog(self, self.app)
+
+    def add_exercise(self):
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        AddExerciseDialog(self, self.app)
+
+    def open_wrong_book(self):
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        WrongBookWindow(self.app, self)
 
     def start(self):
         book = self.app.book
@@ -970,6 +994,281 @@ class PaperWindow(tk.Toplevel):
             return
         Path(path).write_text(self.content, encoding="utf-8")
         messagebox.showinfo("已保存", f"已保存到：\n{path}", parent=self)
+
+
+# ================================================================ 录入习题
+class AddExerciseDialog(tk.Toplevel):
+    """补录一道题。填空 / 选择 / 简答 / 判断都在这里录。"""
+
+    TYPES = ["简答", "填空", "选择", "判断"]
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.book = app.book
+        self.title("录入习题")
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.transient(master.winfo_toplevel())
+        self.grab_set()
+
+        wrap = tk.Frame(self, bg=BG)
+        wrap.pack(fill="both", expand=True, padx=18, pady=14)
+
+        head = tk.Frame(wrap, bg=BG)
+        head.pack(fill="x")
+        tk.Label(head, text="章节", bg=BG, font=FONT).pack(side="left")
+        chapters = [row["chapter"] or "未分章" for row in db.chapters_of(self.book["id"])]
+        self.chapter_var = tk.StringVar(value=chapters[0] if chapters else "")
+        chapter_box = ttk.Combobox(head, textvariable=self.chapter_var, values=chapters,
+                                   width=22, font=FONT)
+        chapter_box.pack(side="left", padx=6)
+        tk.Label(head, text="也可以直接输入新章节名", bg=BG, fg=MUTED,
+                 font=FONT_SMALL).pack(side="left", padx=4)
+
+        tk.Label(head, text="题型", bg=BG, font=FONT).pack(side="left", padx=(16, 0))
+        self.type_var = tk.StringVar(value="简答")
+        ttk.Combobox(head, textvariable=self.type_var, values=self.TYPES, width=6,
+                     state="readonly", font=FONT).pack(side="left", padx=6)
+
+        tk.Label(wrap, text="题干", bg=BG, font=FONT).pack(anchor="w", pady=(12, 2))
+        self.question = tk.Text(wrap, height=4, width=64, font=FONT, wrap="word",
+                                relief="flat", padx=8, pady=6,
+                                highlightthickness=1, highlightbackground="#dfe3e8")
+        self.question.pack(fill="x")
+
+        tk.Label(wrap, text="选项（只有选择题要填，用分号隔开，如 A．栈；B．队列）",
+                 bg=BG, font=FONT).pack(anchor="w", pady=(10, 2))
+        self.options = ttk.Entry(wrap, font=FONT)
+        self.options.pack(fill="x")
+
+        tk.Label(wrap, text="答案", bg=BG, font=FONT).pack(anchor="w", pady=(10, 2))
+        self.answer = ttk.Entry(wrap, font=FONT)
+        self.answer.pack(fill="x")
+
+        tk.Label(wrap, text="解析（可留空）", bg=BG, font=FONT).pack(anchor="w", pady=(10, 2))
+        self.explanation = ttk.Entry(wrap, font=FONT)
+        self.explanation.pack(fill="x")
+
+        buttons = tk.Frame(wrap, bg=BG)
+        buttons.pack(fill="x", pady=(14, 0))
+        ttk.Button(buttons, text="保存", command=self.save).pack(side="right")
+        ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right", padx=8)
+
+    def save(self):
+        question = self.question.get("1.0", "end").strip()
+        answer = self.answer.get().strip()
+        if not question or not answer:
+            messagebox.showwarning("还没填完", "题干和答案都得有。", parent=self)
+            return
+        db.add_exercise(
+            self.book["id"], question, answer,
+            chapter=self.chapter_var.get().strip(),
+            qtype=self.type_var.get(),
+            options=self.options.get().strip(),
+            explanation=self.explanation.get().strip(),
+        )
+        self.app.tab_quiz.refresh()
+        self.app.tab_stats.refresh()
+        messagebox.showinfo("已保存", "这道题已经进题库，可以直接抽到它了。", parent=self)
+        self.destroy()
+
+
+# ================================================================ 错题本
+class WrongBookWindow(tk.Toplevel):
+    """最后一次作答仍然错的题。"""
+
+    def __init__(self, master, quiz_tab):
+        super().__init__(master)
+        self.quiz = quiz_tab
+        self.app = quiz_tab.app
+        self.book = self.app.book
+        self.rows = []
+        self.title("错题本")
+        self.geometry("880x600")
+        self.configure(bg=BG)
+
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=14, pady=(12, 4))
+        self.count_label = tk.Label(top, text="", bg=BG, font=FONT_TITLE)
+        self.count_label.pack(side="left")
+        tk.Label(top, text="双击一条看答案，或者点「重做这些题」再练一遍",
+                 bg=BG, fg=MUTED, font=FONT_SMALL).pack(side="left", padx=10)
+
+        columns = ("chapter", "qtype", "question", "time")
+        self.tree = ttk.Treeview(self, columns=columns, show="headings", height=8)
+        for key, title, width in (
+            ("chapter", "章节", 170),
+            ("qtype", "题型", 70),
+            ("question", "题干", 480),
+            ("time", "上次作答", 130),
+        ):
+            self.tree.heading(key, text=title)
+            self.tree.column(key, width=width, anchor="center" if key != "question" else "w")
+        self.tree.pack(fill="both", expand=False, padx=14, pady=6)
+        self.tree.bind("<<TreeviewSelect>>", self._show)
+
+        self.detail = read_only_text(self, height=9, bg="#ffffff")
+        self.detail.configure(highlightthickness=1, highlightbackground="#e5e8ed")
+        self.detail.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+
+        buttons = tk.Frame(self, bg=BG)
+        buttons.pack(fill="x", padx=14, pady=(0, 12))
+        ttk.Button(buttons, text="重做这些题", command=self.redo).pack(side="left")
+        ttk.Button(buttons, text="关闭", command=self.destroy).pack(side="right")
+
+        self.reload()
+
+    def reload(self):
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        self.rows = list(db.wrong_book(self.book["id"], limit=100))
+        self.count_label.configure(text=f"错题 {len(self.rows)} 道")
+        if not self.rows:
+            set_text(self.detail, "错题本还是空的。做错的题会自动进来，答对一次就移出去。")
+            return
+        for row in self.rows:
+            self.tree.insert("", "end", values=(
+                row["chapter"] or "未分章", row["qtype"],
+                row["question"].replace("\n", " ")[:40],
+                (row["last_time"] or "")[:16],
+            ))
+        self.tree.selection_set(self.tree.get_children()[0])
+
+    def _current(self):
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        index = self.tree.index(selection[0])
+        return self.rows[index] if index < len(self.rows) else None
+
+    def _show(self, _event=None):
+        row = self._current()
+        if not row:
+            return
+        lines = [f"[{row['chapter'] or '未分章'}] {row['qtype']}", "", row["question"], ""]
+        if row["options"]:
+            lines.append("选项：" + row["options"])
+        lines += [f"你的答案：{row['user_answer'] or '（空）'}", f"正确答案：{row['answer']}"]
+        if row["explanation"]:
+            lines.append(f"解析：{row['explanation']}")
+        set_text(self.detail, "\n".join(lines))
+
+    def redo(self):
+        if not self.rows:
+            messagebox.showinfo("没有错题", "错题本是空的，先去做几道。", parent=self)
+            return
+        self.quiz.questions = list(self.rows)
+        self.quiz.position = 0
+        self.quiz.correct = 0
+        self.quiz.wrong = 0
+        self.quiz._show_question()
+        self.quiz.progress_label.configure(
+            text=f"错题重做　第 1 / {len(self.quiz.questions)} 题")
+        self.destroy()
+        self.app.notebook.select(self.quiz)
+
+
+# ================================================================ 复习重点
+class FocusTab(ttk.Frame):
+    """按章节看重点分布，导出成 Markdown 提纲。"""
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.rows = []
+
+        top = tk.Frame(self)
+        top.pack(fill="x", padx=14, pady=(12, 4))
+        tk.Label(top, text="左边选一章，右边按重点分排好；也可以直接导出整份提纲。",
+                 font=FONT, bg=BG).pack(side="left")
+        ttk.Button(top, text="导出提纲…", command=self.export).pack(side="right")
+
+        body = tk.Frame(self)
+        body.pack(fill="both", expand=True, padx=14, pady=8)
+
+        left = tk.Frame(body, width=520)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        columns = ("chapter", "total", "key", "chars")
+        self.tree = ttk.Treeview(left, columns=columns, show="headings", height=12)
+        for key, title, width in (
+            ("chapter", "章节", 250),
+            ("total", "知识点", 80),
+            ("key", "标记重点", 90),
+            ("chars", "字数", 70),
+        ):
+            self.tree.heading(key, text=title)
+            self.tree.column(key, width=width, anchor="center" if key != "chapter" else "w")
+        self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<<TreeviewSelect>>", self._show)
+
+        right = tk.Frame(body)
+        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        # 中文长句没有空格，按词换行会把整段挤到下一行，这里按字换行
+        self.detail = read_only_text(right, height=14, wrap="char")
+        self.detail.pack(fill="both", expand=True)
+
+    def refresh(self):
+        book = self.app.book
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        if not book:
+            set_text(self.detail, "还没有教材。")
+            return
+
+        self.rows, stat = outline.chapter_table(book["id"])
+        if not stat:
+            set_text(self.detail, "这本书还没有知识点，先到「资料导入」导课件。")
+            return
+        for chapter, item in stat.items():
+            self.tree.insert("", "end", values=(chapter, item["total"],
+                                                item["key"], item["chars"]))
+        self.tree.selection_set(self.tree.get_children()[0])
+
+    def _show(self, _event=None):
+        selection = self.tree.selection()
+        if not selection:
+            return
+        chapter = self.tree.item(selection[0], "values")[0]
+        ranked = outline.chapter_points(self.app.book["id"], chapter)
+        if not ranked:
+            set_text(self.detail, "这一章没有内容。")
+            return
+        lines = [f"{chapter}　共 {len(ranked)} 条，按重点分排序", ""]
+        for index, (score, detail, kp) in enumerate(ranked, start=1):
+            mark = "★ " if kp["is_key"] else ""
+            page = f"　〔第 {kp['page_no']} 页〕" if kp["page_no"] else ""
+            lines.append(f"{index}. {mark}{kp['content']}{page}")
+            tail = f"　　重点分 {score}"
+            if detail:
+                tail += f"｜信号：{'、'.join(detail)}"
+            lines.append(tail)
+            lines.append("")
+        set_text(self.detail, "\n".join(lines))
+
+    def export(self):
+        book = self.app.book
+        if not book:
+            return
+        text, _stat = outline.build_markdown(book)
+        if not text:
+            messagebox.showinfo("没有内容", "这本书还没有知识点。", parent=self)
+            return
+        data_dir = Path(__file__).resolve().parent / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        path = filedialog.asksaveasfilename(
+            parent=self, title="导出复习提纲",
+            initialdir=str(data_dir),
+            initialfile=f"复习提纲_{book['book_code']}.md",
+            defaultextension=".md",
+            filetypes=[("Markdown", "*.md"), ("文本文件", "*.txt")],
+        )
+        if not path:
+            return
+        Path(path).write_text(text, encoding="utf-8")
+        messagebox.showinfo("已导出", f"已保存到：\n{path}\n\n可以直接拖进 Word 或笔记软件。",
+                            parent=self)
 
 
 # ================================================================ 学习统计

@@ -27,6 +27,7 @@ import db
 import demo_data
 import file_parser
 import linker
+import outline
 import paper
 import search
 import srs
@@ -815,38 +816,9 @@ def export_outline_flow(book):
         print("\n还没有知识点。")
         return
 
-    stat = search.summarize_chapters(rows)
-    lines = [
-        f"# 《{book['book_name']}》复习提纲",
-        "",
-        f"- 教材编号：{book['book_code']}",
-        f"- 课程：{book['course_name'] or '未填写'}",
-        f"- 知识点总数：{len(rows)}",
-        "",
-        "## 章节概览",
-        "",
-        "| 章节 | 知识点数 | 标记重点 | 字数 |",
-        "| --- | --- | --- | --- |",
-    ]
-    for chapter, item in stat.items():
-        lines.append(f"| {chapter} | {item['total']} | {item['key']} | {item['chars']} |")
-    lines.append("")
-
-    for chapter in stat:
-        lines.append(f"## {chapter}")
-        lines.append("")
-        chapter_rows = [row for row in rows if (row["chapter"] or "未分章") == chapter]
-        ranked = search.extract_keys(chapter_rows)
-        for score, detail, kp in ranked:
-            mark = "**[重点]** " if kp["is_key"] or score >= 4 else ""
-            page = f"　〔{kp['source_file']} 第 {kp['page_no']} 页〕" if kp["page_no"] else ""
-            lines.append(f"- {mark}{kp['content']}{page}")
-            if detail:
-                lines.append(f"  - 命中信号：{'、'.join(detail)}")
-        lines.append("")
-
+    text, _stat = outline.build_markdown(book)
     out_path = BASE_DIR / "data" / f"复习提纲_{book['book_code']}.md"
-    out_path.write_text("\n".join(lines), encoding="utf-8")
+    out_path.write_text(text, encoding="utf-8")
     print(f"\n已导出：{out_path}")
     print("这个文件可以直接拖进 Word 或粘贴到笔记软件里当复习清单。")
     pause()
