@@ -1,0 +1,802 @@
+# -*- coding: utf-8 -*-
+"""
+gui.py —— 图形界面版本（tkinter，Python 自带，不需要额外安装）
+
+和命令行的 main.py 用的是同一套 db / search / srs / file_parser，
+只是把交互从「敲数字」换成了「点按钮」。两个入口可以混着用，数据是同一份。
+
+运行：
+    python gui.py
+"""
+
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from pathlib import Path
+
+import config
+import db
+import demo_data
+import file_parser
+import linker
+import search
+from main import _save_points, guess_title, normalize_answer, page_text
+
+FONT = ("Microsoft YaHei UI", 10)
+FONT_SMALL = ("Microsoft YaHei UI", 9)
+FONT_BIG = ("Microsoft YaHei UI", 16, "bold")
+FONT_TITLE = ("Microsoft YaHei UI", 11, "bold")
+
+BG = "#f4f5f7"
+CARD = "#ffffff"
+MUTED = "#6b7280"
+BLUE = "#2b6cb0"
+RED = "#c53030"
+GREEN = "#2f855a"
+ORANGE = "#b7791f"
+
+SUPPORTED = (".txt", ".md", ".pdf", ".pptx")
+
+
+# ================================================================ 小工具
+def read_only_text(parent, height=8, bg=CARD, **kw):
+    """只读文本框：平时不能编辑，需要写入时临时打开。"""
+    widget = tk.Text(
+        parent, height=height, wrap="word", font=FONT, bg=bg,
+        relief="flat", padx=10, pady=8, highlightthickness=0, **kw
+    )
+    widget.configure(state="disabled")
+    return widget
+
+
+def set_text(widget, content):
+    widget.configure(state="normal")
+    widget.delete("1.0", "end")
+    widget.insert("1.0", content)
+    widget.configure(state="disabled")
+
+
+def hline(parent):
+    tk.Frame(parent, height=1, bg="#e2e5e9").pack(fill="x", padx=14, pady=4)
+
+
+# ================================================================ 主窗口
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("课程复习助手 · 图形版")
+        self.geometry("1080x760")
+        self.minsize(940, 640)
+        self.configure(bg=BG)
+        db.init_db()
+
+        self.books = []
+        self.book = None
+
+        self._build_header()
+        self._build_body()
+        self.reload_books()
+        self._bind_keys()
+
+    # ------------------------------------------------ 顶部：教材切换
+    def _build_header(self):
+        bar = tk.Frame(self, bg=BLUE)
+        bar.pack(fill="x")
+        tk.Label(bar, text="课程复习助手", bg=BLUE, fg="white",
+                 font=("Microsoft YaHei UI", 14, "bold")).pack(side="left", padx=18, pady=13)
+
+        self.book_var = tk.StringVar()
+        self.book_box = ttk.Combobox(bar, textvariable=self.book_var,
+                                     state="readonly", width=32, font=FONT)
+        self.book_box.pack(side="right", padx=(8, 18), pady=13)
+        self.book_box.bind("<<ComboboxSelected>>", self._on_book_change)
+        tk.Label(bar, text="当前教材", bg=BLUE, fg="#d6e6f7", font=FONT).pack(side="right")
+
+    def _build_body(self):
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill="both", expand=True, padx=10, pady=9)
+
+        self.tab_review = ReviewTab(self.notebook, self)
+        self.tab_search = SearchTab(self.notebook, self)
+        self.tab_import = ImportTab(self.notebook, self)
+        self.tab_quiz = QuizTab(self.notebook, self)
+        self.tab_stats = StatsTab(self.notebook, self)
+
+        for tab, label in (
+            (self.tab_review, "  今日复习  "),
+            (self.tab_search, "  知识点检索  "),
+            (self.tab_import, "  资料导入  "),
+            (self.tab_quiz, "  习题练习  "),
+            (self.tab_stats, "  学习统计  "),
+        ):
+            self.notebook.add(tab, text=label)
+
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_change)
+
+    # ------------------------------------------------ 教材
+    def reload_books(self, select=None):
+        self.books = list(db.list_textbooks())
+        labels = [f"[{row['book_code']}] {row['book_name']}" for row in self.books]
+        self.book_box.configure(values=labels)
+
+        if not self.books:
+            self.book = None
+            self.book_var.set("（还没有教材）")
+            self.refresh_all()
+            return
+
+        index = 0
+        want = select or (self.book["book_code"] if self.book else None)
+        for i, row in enumerate(self.books):
+            if row["book_code"] == want:
+                index = i
+                break
+        self.book_box.current(index)
+        self.book = self.books[index]
+        self.refresh_all()
+
+    def _on_book_change(self, _event=None):
+        index = self.book_box.current()
+        if 0 <= index < len(self.books):
+            self.book = self.books[index]
+        self.refresh_all()
+
+    def _on_tab_change(self, _event=None):
+        tab = self.notebook.nametowidget(self.notebook.select())
+        if hasattr(tab, "refresh"):
+            tab.refresh()
+
+    def refresh_all(self):
+        for tab in (self.tab_review, self.tab_search, self.tab_import,
+                    self.tab_quiz, self.tab_stats):
+            try:
+                tab.refresh()
+            except Exception as exc:      # 单个页签出错不影响其它页
+                print("刷新失败：", exc)
+
+    # ------------------------------------------------ 键盘快捷键
+    def _bind_keys(self):
+        self.bind("<space>", lambda e: self._review_key("space"))
+        for key in ("1", "2", "3"):
+            self.bind(f"<Key-{key}>", lambda e, g=int(key): self._review_key(g))
+
+    def _review_key(self, which):
+        if self.notebook.nametowidget(self.notebook.select()) is not self.tab_review:
+            return
+        focused = self.focus_get()
+        if isinstance(focused, (tk.Entry, ttk.Entry, tk.Text)):
+            return                        # 正在输入框里打字，不要抢按键
+        if which == "space":
+            self.tab_review.reveal()
+        else:
+            self.tab_review.grade(which)
+
+
+# ================================================================ 今日复习
+class ReviewTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.queue = []
+        self.index = 0
+        self._book_id = None
+
+        head = tk.Frame(self)
+        head.pack(fill="x", padx=14, pady=(12, 4))
+        self.stat_label = tk.Label(head, text="", font=FONT_TITLE, bg=BG, anchor="w")
+        self.stat_label.pack(side="left")
+
+        ttk.Button(head, text="重新抽取", command=self.refresh).pack(side="right")
+        self.progress = ttk.Progressbar(head, length=220, mode="determinate")
+        self.progress.pack(side="right", padx=12)
+
+        card = tk.Frame(self, bg=CARD, highlightbackground="#dfe3e8", highlightthickness=1)
+        card.pack(fill="both", expand=True, padx=14, pady=(4, 14))
+
+        self.meta_label = tk.Label(card, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
+        self.meta_label.pack(fill="x", padx=18, pady=(14, 2))
+
+        self.prompt_label = tk.Label(card, text="", font=FONT_BIG, bg=CARD,
+                                     wraplength=820, justify="left", anchor="w")
+        self.prompt_label.pack(fill="x", padx=18, pady=(6, 10))
+
+        tk.Label(card, text="答案", fg=MUTED, bg=CARD, font=FONT_SMALL,
+                 anchor="w").pack(fill="x", padx=18)
+        self.answer = read_only_text(card, height=10, bg="#f7f9fb")
+        self.answer.configure(highlightthickness=1, highlightbackground="#e5e8ed")
+        self.answer.pack(fill="both", expand=True, padx=18, pady=(2, 8))
+
+        buttons = tk.Frame(card, bg=CARD)
+        buttons.pack(fill="x", padx=18, pady=14)
+
+        self.reveal_btn = ttk.Button(buttons, text="显示答案（空格）", command=self.reveal)
+        self.reveal_btn.pack(side="left")
+
+        self.grade_buttons = []
+        self.grade_colors = [RED, ORANGE, GREEN]
+        for text, grade, color in (("忘了 1", 1, RED), ("模糊 2", 2, ORANGE), ("记得 3", 3, GREEN)):
+            button = tk.Button(
+                buttons, text=text, command=lambda g=grade: self.grade(g),
+                bg="#d8dce1", fg="white", activebackground=color, activeforeground="white",
+                relief="flat", font=FONT, width=9, state="disabled",
+                cursor="hand2", disabledforeground="#f4f5f7",
+            )
+            button.pack(side="left", padx=(10, 0))
+            self.grade_buttons.append(button)
+
+        self.skip_btn = ttk.Button(buttons, text="跳过这条", command=self.skip)
+        self.skip_btn.pack(side="right")
+
+        self.note_label = tk.Label(card, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
+        self.note_label.pack(fill="x", padx=18, pady=(0, 12))
+
+    # ------------------------------------------------
+    def refresh(self):
+        book = self.app.book
+        if not book:
+            self._empty("还没有教材。\n先去「资料导入」页点「导入演示数据」，或者新建一门课。")
+            self._book_id = None
+            return
+
+        # 切到别的页签再切回来时，不要把这一轮复习的进度重置掉
+        same_book = self._book_id == book["id"]
+        self._book_id = book["id"]
+        self._update_stat()
+        if same_book and self.queue and self.index < len(self.queue):
+            return
+
+        limit = int(getattr(config, "REVIEW_LIMIT", 30) or 30)
+        self.queue = list(db.due_points(book["id"], limit=limit))
+        self.index = 0
+        self._show()
+
+    def _update_stat(self):
+        book = self.app.book
+        if not book:
+            return
+        due = db.count_due(book["id"])
+        done = db.reviewed_today(book["id"])
+        self.stat_label.configure(text=f"今日待复习 {due} 条　已复习 {done} 条")
+        total = due + done
+        self.progress.configure(maximum=max(1, total), value=done)
+
+    def _enable_grades(self, enabled):
+        """三档反馈按钮：没看答案前是灰的，看过答案才点亮。"""
+        for button, color in zip(self.grade_buttons, self.grade_colors):
+            button.configure(state="normal" if enabled else "disabled",
+                             bg=color if enabled else "#d8dce1")
+
+    def _empty(self, message):
+        self.queue = []
+        self.index = 0
+        self.note_label.configure(text="")
+        self.meta_label.configure(text="")
+        self.prompt_label.configure(text=message)
+        set_text(self.answer, "")
+        self.reveal_btn.configure(state="disabled")
+        self._enable_grades(False)
+
+    def _show(self):
+        if not self.queue:
+            self._empty("今天没有要复习的了。\n可以去「习题练习」做几道题，错的会自动回流到明天。")
+            return
+        if self.index >= len(self.queue):
+            self._empty(f"这一轮 {len(self.queue)} 张卡片都过完了。\n"
+                        "想再来一遍就点右上角「重新抽取」。")
+            return
+
+        kp = self.queue[self.index]
+        self.meta_label.configure(
+            text=f"第 {self.index + 1} / {len(self.queue)} 张　　"
+                 f"{kp['chapter'] or '未分章'}　·　{page_text(kp)}"
+        )
+        self.prompt_label.configure(text="提示：" + guess_title(kp["content"]))
+        set_text(self.answer, "（先在脑子里过一遍，再点「显示答案」对照）")
+        self.reveal_btn.configure(state="normal")
+        self._enable_grades(False)
+
+    def reveal(self):
+        if not self.queue or self.index >= len(self.queue):
+            return
+        kp = self.queue[self.index]
+        set_text(self.answer, kp["content"] + "\n\n—— " + page_text(kp))
+        self.reveal_btn.configure(state="disabled")
+        self._enable_grades(True)
+
+    def grade(self, value):
+        if not self.queue or self.index >= len(self.queue):
+            return
+        kp = self.queue[self.index]
+        result = db.apply_review(kp["id"], value)
+        self.index += 1
+        self._update_stat()
+        self._show()
+        if result:
+            interval, _ease, _due = result
+            from srs import describe
+            label = {1: "忘了", 2: "模糊", 3: "记得"}.get(value, "")
+            self.note_label.configure(
+                text=f"刚标记为「{label}」，「{guess_title(kp['content'])}」下次复习：{describe(interval)}"
+            )
+
+    def skip(self):
+        if not self.queue:
+            return
+        self.index += 1
+        self._show()
+
+
+# ================================================================ 知识点检索
+class SearchTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.results = []
+        self._book_id = None
+
+        top = tk.Frame(self)
+        top.pack(fill="x", padx=14, pady=(12, 6))
+        tk.Label(top, text="关键词", font=FONT, bg=BG).pack(side="left")
+        self.entry = ttk.Entry(top, font=FONT)
+        self.entry.pack(side="left", fill="x", expand=True, padx=8)
+        self.entry.bind("<Return>", lambda e: self.do_search())
+        ttk.Button(top, text="搜索", command=self.do_search).pack(side="left")
+
+        tk.Label(self, text="也可以像课件原话那样搜，比如「循环队列」「时间复杂度」「稳定性」",
+                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(anchor="w", padx=16)
+
+        body = tk.Frame(self)
+        body.pack(fill="both", expand=True, padx=14, pady=8)
+
+        left = tk.Frame(body, width=320)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        self.listbox = tk.Listbox(left, font=FONT, activestyle="none",
+                                  exportselection=False, relief="flat",
+                                  highlightthickness=1, highlightbackground="#dfe3e8")
+        self.listbox.pack(fill="both", expand=True)
+        self.listbox.bind("<<ListboxSelect>>", self._on_select)
+
+        right = tk.Frame(body)
+        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        self.detail = read_only_text(right, height=14)
+        self.detail.pack(fill="both", expand=True)
+
+        actions = tk.Frame(right)
+        actions.pack(fill="x", pady=(8, 0))
+        ttk.Button(actions, text="加入今日复习", command=self.add_to_review).pack(side="left")
+        ttk.Button(actions, text="标记/取消重点", command=self.toggle_key).pack(side="left", padx=8)
+        self.hint = tk.Label(actions, text="", fg=MUTED, bg=BG, font=FONT_SMALL)
+        self.hint.pack(side="left", padx=8)
+
+    def refresh(self):
+        """切页签时如果教材没变，就保留上一次的检索结果，别清空。"""
+        book = self.app.book
+        current = book["id"] if book else None
+        if current == self._book_id:
+            return
+        self._book_id = current
+        self.listbox.delete(0, "end")
+        set_text(self.detail, "")
+        self.results = []
+        self.hint.configure(text="")
+
+    def _current(self):
+        selection = self.listbox.curselection()
+        if not selection:
+            return None
+        index = selection[0]
+        if index >= len(self.results):
+            return None
+        return self.results[index][2]
+
+    def do_search(self):
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        query = self.entry.get().strip()
+        if not query:
+            return
+
+        rows = db.list_knowledge(book["id"])
+        self.results = search.search(rows, query, top_k=config.SEARCH_TOP_K)
+        self.listbox.delete(0, "end")
+
+        if not self.results:
+            set_text(self.detail, f"没有找到和「{query}」相关的内容。\n\n"
+                                  "建议换个更短的词，或者确认这部分内容已经导入。")
+            self.hint.configure(text="")
+            return
+
+        for index, (score, coverage, kp) in enumerate(self.results, start=1):
+            mark = "★" if kp["is_key"] else " "
+            text = kp["content"].replace("\n", " ")
+            self.listbox.insert("end", f"{mark} {index}. {score:4.0f}分　{text[:15]}")
+
+        self.listbox.selection_set(0)
+        self._on_select()
+        self.hint.configure(text=f"共 {len(self.results)} 条")
+
+    def _on_select(self, _event=None):
+        kp = self._current()
+        if not kp:
+            return
+        head = (f"章节：{kp['chapter'] or '未分章'}\n"
+                f"来源：{page_text(kp)}\n"
+                f"标记：{'重点' if kp['is_key'] else '普通'}\n")
+        if kp["reps"]:
+            head += f"复习：连对 {kp['reps']} 次，间隔 {kp['interval_days']} 天\n"
+        query = self.entry.get().strip()
+        body = search.highlight(kp["content"], query)
+        set_text(self.detail, head + "\n" + body)
+
+    def add_to_review(self):
+        kp = self._current()
+        if not kp:
+            messagebox.showinfo("提示", "先在左边选中一条结果。")
+            return
+        db.push_back(kp["id"], days=0)
+        messagebox.showinfo("已加入", f"「{guess_title(kp['content'])}」已加入今日复习队列。")
+
+    def toggle_key(self):
+        kp = self._current()
+        if not kp:
+            messagebox.showinfo("提示", "先在左边选中一条结果。")
+            return
+        db.set_key(kp["id"], 0 if kp["is_key"] else 1)
+        self.do_search()
+
+
+# ================================================================ 资料导入
+class ImportTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+
+        tk.Label(self, text="把老师的课件导进来，程序会按章节切成一条条知识点。",
+                 font=FONT_TITLE, bg=BG).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(self, text="支持 txt / md / pdf / pptx；扫描版 PDF 和旧版 .ppt 读不出文字。",
+                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(anchor="w", padx=16)
+
+        actions = tk.Frame(self)
+        actions.pack(fill="x", padx=14, pady=10)
+        ttk.Button(actions, text="选择文件…", command=self.pick_file).pack(side="left")
+        ttk.Button(actions, text="选择文件夹…", command=self.pick_folder).pack(side="left", padx=8)
+        ttk.Button(actions, text="新建教材…", command=self.new_book).pack(side="left")
+        ttk.Button(actions, text="导入演示数据", command=self.load_demo).pack(side="right")
+
+        self.log = read_only_text(self, height=16)
+        self.log.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+
+    def refresh(self):
+        if not self.app.book and not self.app.books:
+            self._log("当前还没有教材。可以先点右上角「导入演示数据」，或者点「新建教材…」。"
+                      )
+
+    def _log(self, message):
+        self.log.configure(state="normal")
+        self.log.insert("end", message + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    # ------------------------------------------------
+    def pick_file(self):
+        path = filedialog.askopenfilename(
+            title="选择课件",
+            filetypes=[("课件文件", "*.txt *.md *.pdf *.pptx"), ("所有文件", "*.*")],
+        )
+        if path:
+            self._import([Path(path)])
+
+    def pick_folder(self):
+        folder = filedialog.askdirectory(title="选择包含课件的文件夹")
+        if not folder:
+            return
+        paths = [p for p in sorted(Path(folder).iterdir())
+                 if p.suffix.lower() in SUPPORTED]
+        if not paths:
+            self._log(f"{folder} 里没有找到支持的文件。")
+            return
+        self._import(paths)
+
+    def _import(self, paths):
+        book = self.app.book
+        if not book:
+            messagebox.showwarning("先选教材", "请在「资料导入」页新建教材，或导入演示数据。")
+            return
+
+        total = 0
+        for path in paths:
+            self._log(f"正在解析 {path.name} …")
+            self.update()
+            text, message = file_parser.extract_any(path)
+            if not text:
+                self._log(f"  ✗ {message}")
+                continue
+            points = file_parser.split_points(text)
+            count = _save_points(book, points, path.name)
+            total += count
+            self._log(f"  ✓ {message}，切出 {len(points)} 条知识点，入库 {count} 条")
+
+        if total:
+            self._log(f"—— 完成，本次共新增 {total} 条。")
+            self.app.refresh_all()
+        else:
+            self._log("—— 没有新增内容。")
+
+    def new_book(self):
+        code = simpledialog.askstring("新建教材", "教材编号，例如 CS-002：", parent=self)
+        if not code:
+            return
+        name = simpledialog.askstring("新建教材", "教材名称：", parent=self)
+        if not name:
+            return
+        if db.add_textbook(code, name):
+            self._log(f"已新建教材 [{code}] 《{name}》，记得在顶部切换过去。")
+            self.app.reload_books(select=code.strip())
+        else:
+            messagebox.showwarning("已存在", f"编号 {code} 已经被占用了。")
+
+    def load_demo(self):
+        _book, message = demo_data.load_demo(force=True)
+        self._log(message)
+        self.app.reload_books(select="DS-001")
+
+
+# ================================================================ 习题练习
+class QuizTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.questions = []
+        self.position = 0
+        self.correct = 0
+        self.current = None
+        self.mode = "idle"        # idle / answering / judging / done
+
+        top = tk.Frame(self)
+        top.pack(fill="x", padx=14, pady=(12, 4))
+        tk.Label(top, text="章节", font=FONT, bg=BG).pack(side="left")
+        self.chapter_box = ttk.Combobox(top, state="readonly", width=18, font=FONT)
+        self.chapter_box.pack(side="left", padx=6)
+        tk.Label(top, text="题数", font=FONT, bg=BG).pack(side="left", padx=(10, 0))
+        self.size_box = ttk.Spinbox(top, from_=1, to=50, width=4, font=FONT)
+        self.size_box.set(str(config.QUIZ_SIZE))
+        self.size_box.pack(side="left", padx=6)
+        ttk.Button(top, text="开始自测", command=self.start).pack(side="left", padx=8)
+        self.progress_label = tk.Label(top, text="", fg=MUTED, bg=BG, font=FONT)
+        self.progress_label.pack(side="right")
+
+        card = tk.Frame(self, bg=CARD, highlightbackground="#dfe3e8", highlightthickness=1)
+        card.pack(fill="both", expand=True, padx=14, pady=8)
+
+        self.question_label = tk.Label(card, text="选好章节和题数，点「开始自测」。",
+                                       font=("Microsoft YaHei UI", 13), bg=CARD,
+                                       wraplength=880, justify="left", anchor="w")
+        self.question_label.pack(fill="x", padx=18, pady=(16, 8))
+
+        self.options_frame = tk.Frame(card, bg=CARD)
+        self.options_frame.pack(fill="x", padx=18)
+
+        answer_row = tk.Frame(card, bg=CARD)
+        answer_row.pack(fill="x", padx=18, pady=(4, 8))
+        tk.Label(answer_row, text="你的答案", font=FONT, bg=CARD).pack(side="left")
+        self.answer_entry = ttk.Entry(answer_row, font=FONT)
+        self.answer_entry.pack(side="left", fill="x", expand=True, padx=8)
+        self.answer_entry.bind("<Return>", lambda e: self.submit())
+        self.submit_btn = ttk.Button(answer_row, text="提交", command=self.submit)
+        self.submit_btn.pack(side="left")
+
+        self.judge_frame = tk.Frame(card, bg=CARD)
+        self.judge_frame.pack(fill="x", padx=18)
+
+        tk.Label(card, text="批改", fg=MUTED, bg=CARD, font=FONT_SMALL,
+                 anchor="w").pack(fill="x", padx=18)
+        self.feedback = read_only_text(card, height=9, bg="#f7f9fb")
+        self.feedback.configure(highlightthickness=1, highlightbackground="#e5e8ed")
+        self.feedback.pack(fill="both", expand=True, padx=18, pady=(2, 16))
+
+    def refresh(self):
+        book = self.app.book
+        keep = self.chapter_box.get()
+        values = ["全部章节"]
+        if book:
+            values += [row["chapter"] or "未分章" for row in db.chapters_of(book["id"])]
+        self.chapter_box.configure(values=values)
+        if keep in values:
+            self.chapter_box.set(keep)      # 切页签回来时保留原来的选择
+        else:
+            self.chapter_box.current(0)
+
+    # ------------------------------------------------
+    def _set_feedback(self, text):
+        set_text(self.feedback, text)
+
+    def _clear_options(self):
+        for child in self.options_frame.winfo_children():
+            child.destroy()
+        for child in self.judge_frame.winfo_children():
+            child.destroy()
+
+    def start(self):
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        total = db.count_exercises(book["id"])
+        if total == 0:
+            messagebox.showinfo("题库是空的",
+                                "演示数据里自带了 14 道题，可以先点「资料导入」→「导入演示数据」。\n"
+                                "也可以在命令行版里录入自己的题目。")
+            return
+
+        chapter = self.chapter_box.get()
+        chapter = None if chapter in ("", "全部章节") else chapter
+        try:
+            size = max(1, int(self.size_box.get()))
+        except ValueError:
+            size = config.QUIZ_SIZE
+        size = min(size, db.count_exercises(book["id"], chapter))
+
+        self.questions = list(db.random_exercises(book["id"], limit=size, chapter=chapter))
+        self.position = 0
+        self.correct = 0
+        self._show_question()
+
+    def _show_question(self):
+        self._clear_options()
+        self.answer_entry.delete(0, "end")
+
+        if self.position >= len(self.questions):
+            self.mode = "done"
+            self.progress_label.configure(text="")
+            self.question_label.configure(text="这一轮做完了。")
+            self._set_feedback(
+                f"本次得分：{self.correct}/{len(self.questions)}　"
+                f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%\n\n"
+                "错题对应的原文已经放回明天的复习队列，明天会自动出现。"
+            )
+            self.submit_btn.configure(state="disabled")
+            self.app.tab_stats.refresh()
+            return
+
+        self.current = self.questions[self.position]
+        self.mode = "answering"
+        self.submit_btn.configure(state="normal")
+        self.progress_label.configure(text=f"第 {self.position + 1} / {len(self.questions)} 题")
+
+        question = self.current
+        head = f"[{question['chapter'] or '未分章'}]　{question['qtype']}\n\n{question['question']}"
+        self.question_label.configure(text=head)
+
+        if question["qtype"] == "选择" and question["options"]:
+            for line in question["options"].replace("；", "\n").splitlines():
+                if line.strip():
+                    tk.Label(self.options_frame, text=line.strip(), font=FONT,
+                             bg=CARD, anchor="w").pack(fill="x")
+
+        self._set_feedback("")
+
+    def submit(self):
+        if self.mode not in ("answering",) or not self.current:
+            return
+        question = self.current
+        typed = self.answer_entry.get().strip()
+
+        if question["qtype"] in ("简答", "论述", "问答"):
+            self.mode = "judging"
+            self.submit_btn.configure(state="disabled")
+            self._set_feedback(
+                f"参考答案：{question['answer']}\n"
+                + (f"解析：{question['explanation']}\n" if question["explanation"] else "")
+                + "\n对照一下，你这道题算答对了吗？"
+            )
+            ttk.Button(self.judge_frame, text="答对了",
+                       command=lambda: self.judge(True)).pack(side="left", pady=4)
+            ttk.Button(self.judge_frame, text="答错了",
+                       command=lambda: self.judge(False)).pack(side="left", padx=8, pady=4)
+            return
+
+        ok = normalize_answer(typed) == normalize_answer(question["answer"])
+        self._finish(ok)
+
+    def judge(self, ok):
+        if self.mode != "judging":
+            return
+        self._finish(ok)
+
+    def _finish(self, ok):
+        question = self.current
+        db.record_attempt(question["id"], self.answer_entry.get().strip(), 1 if ok else 0)
+        if ok:
+            self.correct += 1
+
+        lines = ["✓ 答对了" if ok else f"✗ 答错了，正确答案：{question['answer']}"]
+        if question["explanation"]:
+            lines.append(f"解析：{question['explanation']}")
+        if not ok:
+            found = linker.push_question_back(self.app.book["id"], question)
+            if found:
+                names = "、".join(guess_title(kp["content"]) for _score, kp in found)
+                lines.append(f"↺ 已把相关原文「{names}」放回明天的复习队列")
+        self._set_feedback("\n".join(lines))
+
+        self.mode = "judging"
+        self.submit_btn.configure(state="disabled")
+        for child in self.judge_frame.winfo_children():
+            child.destroy()
+        ttk.Button(self.judge_frame, text="下一题", command=self._next).pack(side="left", pady=4)
+
+    def _next(self):
+        self.position += 1
+        self._show_question()
+
+
+# ================================================================ 学习统计
+class StatsTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+
+        head = tk.Frame(self)
+        head.pack(fill="x", padx=14, pady=(14, 6))
+        self.summary = tk.Label(head, text="", font=FONT_TITLE, bg=BG, anchor="w", justify="left")
+        self.summary.pack(side="left")
+
+        self.load_label = tk.Label(self, text="", fg=MUTED, bg=BG, font=FONT_SMALL,
+                                   anchor="w", justify="left")
+        self.load_label.pack(fill="x", padx=16)
+
+        columns = ("chapter", "total", "correct", "rate")
+        self.tree = ttk.Treeview(self, columns=columns, show="headings", height=12)
+        for key, title, width in (
+            ("chapter", "章节", 320),
+            ("total", "做题数", 90),
+            ("correct", "正确", 90),
+            ("rate", "正确率", 100),
+        ):
+            self.tree.heading(key, text=title)
+            self.tree.column(key, width=width, anchor="center" if key != "chapter" else "w")
+        self.tree.pack(fill="both", expand=True, padx=14, pady=10)
+
+    def refresh(self):
+        book = self.app.book
+        for row in self.tree.get_children():
+            self.tree.delete(row)
+
+        if not book:
+            self.summary.configure(text="还没有教材。")
+            self.load_label.configure(text="")
+            return
+
+        progress = db.progress(book["id"])
+        total, correct = db.total_attempts()
+        rate = f"{correct / total * 100:.0f}%" if total else "—"
+        self.summary.configure(
+            text=f"知识点 {progress['total']} 条　已掌握 {progress['mastered']} 条　"
+                 f"在学 {progress['learning']} 条　未开始 {progress['new']} 条\n"
+                 f"累计做题 {total} 道，正确 {correct} 道，正确率 {rate}"
+        )
+
+        load = db.upcoming_load(book["id"], days=7)
+        if load:
+            text = "未来 7 天：" + "　".join(f"{row['due_date'][5:]} 要背 {row['c']} 条" for row in load)
+        else:
+            text = "未来 7 天没有排定的复习。"
+        self.load_label.configure(text=text)
+
+        for row in db.chapter_stats(book["id"]):
+            total_q = row["total"] or 0
+            right = row["correct"] or 0
+            percent = f"{right / total_q * 100:.0f}%" if total_q else "—"
+            self.tree.insert("", "end", values=(row["chapter"] or "未分章", total_q, right, percent))
+
+
+# ================================================================ 入口
+def run():
+    app = App()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    run()
