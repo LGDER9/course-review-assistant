@@ -55,6 +55,9 @@ def _cn_to_int(text):
     text = text.strip()
     if text.isdigit():
         return int(text)
+    if text.startswith("零"):
+        # 「一百零二」的零只是占位，去掉再算，否则后面按两位数解析会得到 0
+        return _cn_to_int(text[1:])
     if "百" in text:
         left, _, right = text.partition("百")
         hundreds = _CN_DIGITS.get(left, 1) if left else 1
@@ -270,11 +273,14 @@ def _numeric_heading_ok(text):
     """
     「3. 栈是只允许在一端插入和删除的线性表」这种，是正文里带编号的一句话，不是章节。
     去掉编号后还剩一长句、或者带逗号句号的，就不认。
+
+    阈值定在 12 个字：PPT 导出的正文经常整行没有句号，靠标点判断不住，
+    只能靠长度。「3.1 线性表的定义」这类真标题去掉编号只剩几个字，够用。
     """
     rest = re.sub(r"^\d{1,2}(?:\.\d{1,2}){0,2}\s*[、.．)）]?\s*", "", text)
     if not rest:
         return True
-    return len(rest) <= 18 and not re.search(r"[，。；！？]", rest)
+    return len(rest) <= 12 and not re.search(r"[，。；！？]", rest)
 
 
 def is_section_title(line):
