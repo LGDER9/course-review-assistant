@@ -26,6 +26,7 @@ import config
 import db
 import demo_data
 import file_parser
+import linker
 import search
 import srs
 
@@ -160,9 +161,15 @@ def guess_title(content):
     """
     text = content.strip()
     # 注意不要用「指」当分隔符，"指针" 会把词切断；单个字的术语（如「栈」）反而是最好的提示
-    match = re.match(r"^(.{1,16}?)(是|：|:|，|,|。)", text)
+    match = re.match(r"^(.{1,16}?)(是|：|:|，|,|。|通过|利用|采用)", text)
     if match and match.group(1).strip():
-        return match.group(1).strip()
+        title = match.group(1).strip()
+        # 「栈的典型应用有：」这种，切完会留个「有」字，读着别扭，去掉
+        for tail in ("有", "为", "包括", "如下", "即", "则", "是指"):
+            if len(title) > len(tail) + 1 and title.endswith(tail):
+                title = title[:-len(tail)]
+                break
+        return title
     return text[:14]
 
 
@@ -632,11 +639,22 @@ def menu_search():
             body = search.highlight(kp["content"], query, limit=160)
             print(f"    内容：{body}")
 
-        action = ask("\n输入序号看全文 / 输入 AI 让模型基于这些原文讲解 / 回车继续：")
+        action = ask("\n输入序号看全文 / k+序号 加入今日复习 / 输入 AI 让模型基于这些原文讲解 / 回车继续：")
         if not action:
             continue
         if action.lower() == "ai":
             ask_ai_explain(query, results)
+            continue
+        if action.lower().startswith("k") and action[1:].isdigit():
+            index = int(action[1:])
+            if 1 <= index <= len(results):
+                kp = results[index - 1][2]
+                db.push_back(kp["id"], days=0)
+                print(f"已把「{guess_title(kp['content'])}」加入今日复习队列"
+                      f"（{page_text(kp)}），回菜单 1 就能背到它。")
+                pause()
+            else:
+                print("序号超出范围。")
             continue
         if action.isdigit():
             index = int(action)
@@ -863,6 +881,18 @@ def menu_quiz():
             print("没有这个选项。")
 
 
+def push_back_hint(book, question):
+    """
+    答错之后：在课件里找出这道题考的那段原文，放回明天的复习队列。
+    找不到就安静地跳过，不打断做题节奏。
+    """
+    found = linker.push_question_back(book["id"], question)
+    if not found:
+        return
+    names = "、".join(guess_title(kp["content"]) for _score, kp in found)
+    print(f"↺ 已把相关原文「{names}」放回明天的复习队列，明天再见到它。")
+
+
 def quiz_flow(book):
     total = db.count_exercises(book["id"])
     if total == 0:
@@ -924,6 +954,8 @@ def quiz_flow(book):
         if is_correct:
             correct += 1
         db.record_attempt(question["id"], answer, is_correct)
+        if not is_correct:
+            push_back_hint(book, question)
 
     line("═")
     rate = correct / len(questions) * 100
@@ -989,7 +1021,17 @@ def wrong_book_flow(book):
         if row["explanation"]:
             print(f"   解析：{row['explanation']}")
         print()
-    pause()
+
+    pick = ask("输入 a 把这些错题对应的原文全部加入复习队列，直接回车返回：")
+    if pick and pick.lower() == "a":
+        count = 0
+        for row in rows:
+            count += len(linker.push_question_back(book["id"], row))
+        if count:
+            print(f"已加入 {count} 条原文，明天复习时会自动出现。")
+        else:
+            print("这些题都没能在课件里找到对应原文，可能是题库和课件不是同一门课。")
+        pause()
 
 
 def ai_quiz_flow(book):

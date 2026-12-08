@@ -14,7 +14,7 @@ main.py 只调用这里的函数，不直接拼 SQL，这样代码分层清晰�
 
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import srs
@@ -447,6 +447,23 @@ def upcoming_load(textbook_id, days=7):
             (textbook_id, today(), today(), int(days)),
         ).fetchall()
         return rows
+
+
+def push_back(kp_id, days=0):
+    """
+    把一条知识点打回复习队列。
+    用在两个地方：习题做错后关联到的原文、检索时手动收藏的段落。
+    days=0 表示今天就要复习，days=1 表示明天。
+    连续次数和间隔清零，这样它会被当成"没掌握"重新走一遍 1 天 → 6 天 → …… 的节奏，
+    而不是接着原来的长间隔往前跳。
+    """
+    due = (date.today() + timedelta(days=int(days))).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE knowledge_point SET reps = 0, interval_days = 0, due_date = ? WHERE id = ?",
+            (due, kp_id),
+        )
+        return cur.rowcount > 0
 
 
 def progress(textbook_id):
