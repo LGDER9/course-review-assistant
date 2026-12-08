@@ -17,6 +17,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+import srs
+
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "data" / "review.db"
 
@@ -60,9 +62,26 @@ CREATE TABLE IF NOT EXISTS knowledge_point (
     chapter     TEXT DEFAULT '',
     content     TEXT NOT NULL,
     source_file TEXT DEFAULT '',
+    page_no     INTEGER DEFAULT 0,
     is_key      INTEGER DEFAULT 0,
     created_at  TEXT NOT NULL,
+    ease          REAL DEFAULT 2.5,
+    interval_days INTEGER DEFAULT 0,
+    reps          INTEGER DEFAULT 0,
+    due_date      TEXT DEFAULT '',
+    last_review   TEXT DEFAULT '',
     FOREIGN KEY (textbook_id) REFERENCES textbook(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS review (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    kp_id         INTEGER NOT NULL,
+    grade         INTEGER NOT NULL,
+    quality       INTEGER,
+    interval_days INTEGER,
+    ease          REAL,
+    created_at    TEXT NOT NULL,
+    FOREIGN KEY (kp_id) REFERENCES knowledge_point(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS exercise (
@@ -93,10 +112,33 @@ CREATE INDEX IF NOT EXISTS idx_ex_book ON exercise(textbook_id);
 """
 
 
+# 旧版本建的数据库没有这些列，启动时补上，避免用户升级后报错
+MIGRATIONS = [
+    ("page_no", "INTEGER DEFAULT 0"),
+    ("ease", "REAL DEFAULT 2.5"),
+    ("interval_days", "INTEGER DEFAULT 0"),
+    ("reps", "INTEGER DEFAULT 0"),
+    ("due_date", "TEXT DEFAULT ''"),
+    ("last_review", "TEXT DEFAULT ''"),
+]
+
+
+def _ensure_column(conn, table, column, ddl):
+    columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
 def init_db():
-    """建表，重复调用不会出错。"""
+    """建表，重复调用不会出错；顺便给老数据库补列。"""
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+        for column, ddl in MIGRATIONS:
+            _ensure_column(conn, "knowledge_point", column, ddl)
+
+
+def today():
+    return datetime.now().strftime("%Y-%m-%d")
 
 
 # ---------------------------------------------------------------- 教材
@@ -159,26 +201,37 @@ def delete_textbook(book_code):
 
 
 # ---------------------------------------------------------------- 知识点
-def add_knowledge(textbook_id, chapter, content, source_file="", is_key=0):
+def add_knowledge(textbook_id, chapter, content, source_file="", is_key=0, page_no=0):
     with get_conn() as conn:
         cur = conn.execute(
-            "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file, is_key, created_at)"
-            " VALUES (?,?,?,?,?,?)",
-            (textbook_id, chapter.strip(), content.strip(), source_file, int(is_key), now()),
+            "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file,"
+            " page_no, is_key, created_at, due_date)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (textbook_id, chapter.strip(), content.strip(), source_file,
+             int(page_no), int(is_key), now(), today()),
         )
         return cur.lastrowid
 
 
 def add_knowledge_bulk(rows):
-    """批量插入，rows 里每项是 (textbook_id, chapter, content, source_file, is_key)。返回插入条数。"""
+    """
+    批量插入，rows 里每项是 (textbook_id, chapter, content, source_file, is_key[, page_no])。
+    页面页码可以不传，默认 0。新导入的内容当天就进入复习队列。
+    返回插入条数。
+    """
     if not rows:
         return 0
     ts = now()
+    day = today()
+    values = []
+    for item in rows:
+        page = item[5] if len(item) > 5 else 0
+        values.append((item[0], item[1], item[2], item[3], int(item[4]), int(page), ts, day))
     with get_conn() as conn:
         conn.executemany(
-            "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file, is_key, created_at)"
-            " VALUES (?,?,?,?,?,?)",
-            [(r[0], r[1], r[2], r[3], int(r[4]), ts) for r in rows],
+            "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file,"
+            " is_key, page_no, created_at, due_date) VALUES (?,?,?,?,?,?,?,?)",
+            values,
         )
     return len(rows)
 
@@ -322,6 +375,92 @@ def total_attempts():
             "SELECT COUNT(*) AS total, SUM(is_correct) AS correct FROM attempt"
         ).fetchone()
         return row["total"] or 0, row["correct"] or 0
+
+
+# ---------------------------------------------------------------- 间隔重复
+def count_due(textbook_id):
+    """今天该复习多少条（包括从没复习过的）。"""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS c FROM knowledge_point"
+            " WHERE textbook_id = ? AND (due_date = '' OR due_date <= ?)",
+            (textbook_id, today()),
+        ).fetchone()
+        return row["c"]
+
+
+def due_points(textbook_id, limit=20):
+    """取出今天该复习的知识点，重点优先，其次按到期日期排。"""
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT * FROM knowledge_point"
+            " WHERE textbook_id = ? AND (due_date = '' OR due_date <= ?)"
+            " ORDER BY is_key DESC, due_date, id LIMIT ?",
+            (textbook_id, today(), int(limit)),
+        ).fetchall()
+
+
+def apply_review(kp_id, grade):
+    """
+    记录一次复习并更新调度。
+    grade：1 忘了 / 2 模糊 / 3 记得
+    返回 (新间隔天数, 新 ease, 下次日期)。
+    """
+    kp = get_knowledge(kp_id)
+    if not kp:
+        return None
+    ease, interval, reps, due = srs.apply(kp, grade)
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE knowledge_point SET ease = ?, interval_days = ?, reps = ?,"
+            " due_date = ?, last_review = ? WHERE id = ?",
+            (ease, interval, reps, due, today(), kp_id),
+        )
+        conn.execute(
+            "INSERT INTO review (kp_id, grade, quality, interval_days, ease, created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (kp_id, int(grade), srs.QUALITY.get(int(grade), 5), interval, ease, now()),
+        )
+    return interval, ease, due
+
+
+def reviewed_today(textbook_id):
+    """今天已经复习过多少条（去重到知识点）。"""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(DISTINCT r.kp_id) AS c FROM review r"
+            " JOIN knowledge_point k ON k.id = r.kp_id"
+            " WHERE k.textbook_id = ? AND substr(r.created_at, 1, 10) = ?",
+            (textbook_id, today()),
+        ).fetchone()
+        return row["c"] or 0
+
+
+def upcoming_load(textbook_id, days=7):
+    """未来 N 天每天要复习多少条，用来提前看负载。"""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT due_date, COUNT(*) AS c FROM knowledge_point"
+            " WHERE textbook_id = ? AND due_date <> '' AND due_date >= ?"
+            "   AND due_date <= date(?, '+' || ? || ' days')"
+            " GROUP BY due_date ORDER BY due_date",
+            (textbook_id, today(), today(), int(days)),
+        ).fetchall()
+        return rows
+
+
+def progress(textbook_id):
+    """整体进度：总数、已掌握（间隔 21 天以上）、在学、还没开始。"""
+    rows = list_knowledge(textbook_id)
+    total = len(rows)
+    mastered = sum(1 for row in rows if srs.is_mastered(row))
+    started = sum(1 for row in rows if row["reps"] or 0)
+    return {
+        "total": total,
+        "mastered": mastered,
+        "learning": started - mastered,
+        "new": total - started,
+    }
 
 
 if __name__ == "__main__":

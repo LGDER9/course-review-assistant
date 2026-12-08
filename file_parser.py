@@ -190,12 +190,12 @@ def _is_noise(text, chapter):
 def split_points(text, min_len=20, max_len=500):
     """
     把整篇文字切成知识点。
-    返回 [(章节, 内容), ...]
+    返回 [(章节, 内容, 页码), ...]，纯文本文件页码为 0。
 
     规则：
-        1. 识别章节标题行，后续内容都归到该章节
-        2. 空行分段；段太短合并、太长再切
-        3. 去掉「（第 N 页）」这类页码标记
+        1. 识别「（第 N 页）」标记，记录当前页码，不把它当成正文
+        2. 识别章节标题行，后续内容都归到该章节
+        3. 空行分段；段太短合并、太长再切
     """
     text = _normalize(text)
     if not text:
@@ -203,6 +203,7 @@ def split_points(text, min_len=20, max_len=500):
 
     points = []
     chapter = "未分章"
+    page = 0
     buffer = []
 
     def flush():
@@ -220,13 +221,21 @@ def split_points(text, min_len=20, max_len=500):
         for chunk in _split_long(block, max_len):
             chunk = chunk.strip()
             if len(chunk) >= min_len and not _is_noise(chunk, chapter):
-                points.append((chapter, chunk))
+                points.append((chapter, chunk, page))
 
     for line in text.split("\n"):
         stripped = line.strip()
         if not stripped:
             flush()
             continue
+
+        # 页码标记：先把上一页的内容收尾，再切换到新页码
+        page_match = re.match(r"^[（(]第\s*(\d+)\s*页[）)]$", stripped)
+        if page_match:
+            flush()
+            page = int(page_match.group(1))
+            continue
+
         new_chapter = detect_chapter(stripped, chapter)
         if new_chapter != chapter:
             flush()

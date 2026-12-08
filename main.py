@@ -27,6 +27,7 @@ import db
 import demo_data
 import file_parser
 import search
+import srs
 
 BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "data" / "state.json"
@@ -128,7 +129,7 @@ def require_book():
                 switch_book(demo_book["book_code"])
                 return demo_book
             return None
-        print("那就先到【1 教材管理】里新增一本教材吧。")
+        print("那就先到【2 教材管理】里新增一本教材吧。")
         return None
 
     # 只有一本教材时自动选中，少按一次键
@@ -150,7 +151,145 @@ def require_book():
     return None
 
 
-# ================================================================ 1 教材管理
+# ================================================================ 1 今日复习
+def guess_title(content):
+    """
+    从正文里猜一个提示词，当卡片的正面。
+    大多数知识点是「术语 + 是/指/：+ 解释」的结构，取术语那一截当提示刚好，
+    既能提示考的是哪个概念，又不至于把答案抖出来。猜不出来就截前 14 个字。
+    """
+    text = content.strip()
+    # 注意不要用「指」当分隔符，"指针" 会把词切断；单个字的术语（如「栈」）反而是最好的提示
+    match = re.match(r"^(.{1,16}?)(是|：|:|，|,|。)", text)
+    if match and match.group(1).strip():
+        return match.group(1).strip()
+    return text[:14]
+
+
+def menu_review():
+    book = require_book()
+    if not book:
+        return
+
+    while True:
+        title(f"1. 今日复习　[{book['book_code']}] 《{book['book_name']}》")
+        due = db.count_due(book["id"])
+        done = db.reviewed_today(book["id"])
+        prog = db.progress(book["id"])
+        print(f"待复习 {due} 条　今日已复习 {done} 条")
+        print(f"进度：已掌握 {prog['mastered']}　在学 {prog['learning']}"
+              f"　未开始 {prog['new']}　共 {prog['total']} 条")
+        line()
+        print("  1. 开始复习（默认 20 条）")
+        print("  2. 把今天到期的全部过一遍")
+        print("  3. 查看未来 7 天复习负载")
+        print("  4. 复习算法说明")
+        print("  0. 返回主菜单")
+
+        choice = ask("\n请选择：")
+        if choice is None or choice == "0":
+            return
+
+        if choice == "1":
+            size_text = ask("复习几条（回车默认 20）：")
+            size = int(size_text) if size_text.isdigit() and int(size_text) > 0 else 20
+            start_review(book, size)
+        elif choice == "2":
+            start_review(book, max(1, due))
+        elif choice == "3":
+            show_load(book)
+        elif choice == "4":
+            explain_srs()
+        else:
+            print("没有这个选项。")
+
+
+def start_review(book, size):
+    points = db.due_points(book["id"], limit=size)
+    if not points:
+        print("\n今天没有待复习的内容了。")
+        print("可以去【6 习题练习】做题，或者到【3 资料导入】补充新课件。")
+        pause()
+        return
+
+    print(f"\n开始复习 {len(points)} 条。先看提示自己回忆，回车看原文，再给自己打分。")
+    print("输入 q 可随时结束本节。\n")
+
+    counts = {1: 0, 2: 0, 3: 0}
+    for index, kp in enumerate(points, start=1):
+        line()
+        mark = "★重点" if kp["is_key"] else ""
+        print(f"第 {index}/{len(points)} 条　[{kp['chapter'] or '未分章'}]　{mark}")
+        print(f"来源：{page_text(kp)}")
+        print(f"\n提示：{guess_title(kp['content'])}")
+        print("　（先在心里过一遍，回车看原文）")
+
+        action = ask("")
+        if action is None or action.lower() == "q":
+            print("\n已结束本节。")
+            break
+
+        print()
+        line("·")
+        print(kp["content"])
+        line("·")
+
+        while True:
+            grade = ask("\n记得怎么样？ 1 忘了 / 2 模糊 / 3 记得：")
+            if grade is None:
+                break
+            if grade.lower() == "q":
+                grade = "1"
+                break
+            if grade in ("1", "2", "3"):
+                break
+            print("请输入 1、2 或 3。")
+        if grade is None:
+            break
+
+        result = db.apply_review(kp["id"], int(grade))
+        if result:
+            interval, ease, _ = result
+            counts[int(grade)] += 1
+            print(f"→ {srs.describe(interval)}再见（间隔 {interval} 天，难度因子 {ease}）")
+
+    total = sum(counts.values())
+    print()
+    line("═")
+    print(f"本次复习 {total} 条：记得 {counts[3]}，模糊 {counts[2]}，忘了 {counts[1]}")
+    if total and counts[1] * 2 >= total:
+        print("忘了的偏多，这些明天会重新出现，不用急着一次背完。")
+    pause()
+
+
+def show_load(book):
+    rows = db.upcoming_load(book["id"], days=7)
+    print("\n未来 7 天复习负载：")
+    if not rows:
+        print("  这几天没有安排到期的内容。")
+    for row in rows:
+        bar = "█" * min(30, row["c"])
+        print(f"  {row['due_date']}　{row['c']:>3} 条　{bar}")
+    print("\n柱子越长说明那天越忙，可以提前一天把多的分摊掉。")
+    pause()
+
+
+def explain_srs():
+    print()
+    line()
+    print("复习调度用的是 SM-2 算法，Anki 早期版本也是这套：")
+    print("  每条知识点维护三个数字：难度因子 ease、当前间隔 interval、连续答对次数 reps")
+    print("  第一次答对 → 1 天后；第二次答对 → 6 天后；之后每次间隔 × ease")
+    print("  答错就把间隔重置为 1 天，让它明天重新出现")
+    print("  所以连续答对会得到 1、6、15、38、95…… 这样的间隔")
+    print()
+    print("三档反馈对应 SM-2 的 quality 2 / 3 / 5，ease 会跟着调整。")
+    print("越熟的条目间隔越长，省下来的时间留给记不牢的内容。")
+    line()
+    pause()
+
+
+# ================================================================ 2 教材管理
 def menu_textbook():
     while True:
         title("1. 教材与课程管理")
@@ -303,14 +442,14 @@ def delete_textbook_flow():
     print("已删除。" if ok else "删除失败。")
 
 
-# ================================================================ 2 资料导入
+# ================================================================ 3 资料导入
 def menu_import():
     book = require_book()
     if not book:
         return
 
     while True:
-        title(f"2. 资料导入　当前教材：[{book['book_code']}] 《{book['book_name']}》")
+        title(f"3. 资料导入　当前教材：[{book['book_code']}] 《{book['book_name']}》")
         print("  1. 导入单个文件（txt / md / pdf / pptx）")
         print("  2. 批量导入整个文件夹")
         print("  3. 手动粘贴一段文字")
@@ -333,9 +472,20 @@ def menu_import():
 
 
 def _save_points(book, points, source_name):
-    """把切好的知识点写库，返回条数。"""
-    rows = [(book["id"], chapter, content, source_name, 0) for chapter, content in points]
+    """把切好的知识点写库，返回条数。points 里每条是 (章节, 内容, 页码)。"""
+    rows = []
+    for item in points:
+        chapter, content = item[0], item[1]
+        page = item[2] if len(item) > 2 else 0
+        rows.append((book["id"], chapter, content, source_name, 0, page))
     return db.add_knowledge_bulk(rows)
+
+
+def page_text(kp):
+    """把页码拼成好读的来源说明。"""
+    source = kp["source_file"] or "未知来源"
+    page = kp["page_no"] or 0
+    return f"{source}　第 {page} 页" if page else source
 
 
 def import_file_flow(book):
@@ -357,8 +507,11 @@ def import_file_flow(book):
         return
 
     print(f"\n预览前 3 条：")
-    for chapter, content in points[:3]:
-        print(f"  · [{chapter}] {content[:60]}…")
+    for item in points[:3]:
+        chapter, content = item[0], item[1]
+        page = item[2] if len(item) > 2 else 0
+        where = f" 第{page}页" if page else ""
+        print(f"  · [{chapter}{where}] {content[:60]}…")
     if not confirm(f"\n共 {len(points)} 条，确认导入？(y/n) "):
         print("已取消。")
         return
@@ -443,7 +596,7 @@ def show_materials(book):
     pause()
 
 
-# ================================================================ 3 知识点检索
+# ================================================================ 4 知识点检索
 def menu_search():
     book = require_book()
     if not book:
@@ -451,11 +604,11 @@ def menu_search():
 
     rows = db.list_knowledge(book["id"])
     if not rows:
-        print("\n这本教材还没有知识点，请先到【2 资料导入】导入课件。")
+        print("\n这本教材还没有知识点，请先到【3 资料导入】导入课件。")
         return
 
     while True:
-        title(f"3. 知识点检索　当前教材：[{book['book_code']}] 《{book['book_name']}》")
+        title(f"4. 知识点检索　当前教材：[{book['book_code']}] 《{book['book_name']}》")
         print(f"可检索范围：{len(rows)} 条知识点")
         print("输入关键词即可，多个词用空格分开会更准，例如：快速排序 稳定性（直接回车返回）")
         query = ask("\n关键词：")
@@ -475,7 +628,7 @@ def menu_search():
             flag = "★重点" if kp["is_key"] else "　　　"
             print(f"[{index}] {flag}  匹配度 {score:.1f}　命中率 {coverage*100:.0f}%")
             print(f"    章节：{kp['chapter'] or '未分章'}"
-                  f"　来源：{kp['source_file'] or '未知'}")
+                  f"　来源：{page_text(kp)}")
             body = search.highlight(kp["content"], query, limit=160)
             print(f"    内容：{body}")
 
@@ -497,8 +650,13 @@ def show_full_point(kp, query=""):
     print()
     line()
     print(f"章节：{kp['chapter'] or '未分章'}")
-    print(f"来源：{kp['source_file'] or '未知'}")
+    print(f"来源：{page_text(kp)}")
     print(f"标记：{'重点' if kp['is_key'] else '普通'}")
+    if kp["reps"]:
+        print(f"复习：已复习 {kp['reps']} 连对，间隔 {kp['interval_days']} 天，"
+              f"下次 {kp['due_date']}")
+    else:
+        print("复习：还没复习过")
     line()
     print(search.highlight(kp["content"], query) if query else kp["content"])
     line()
@@ -508,7 +666,7 @@ def show_full_point(kp, query=""):
 def ask_ai_explain(query, results):
     if not config.ai_ready():
         print("\n未配置 AI 密钥，无法使用 AI 讲解。")
-        print("配置方法见【7 AI 增强】或 README 说明。")
+        print("配置方法见【8 AI 增强】或 README 说明。")
         print("不过本地检索已经把原文找出来了，上面的内容就是课件原话。")
         pause()
         return
@@ -526,14 +684,14 @@ def ask_ai_explain(query, results):
     pause()
 
 
-# ================================================================ 4 复习重点
+# ================================================================ 5 复习重点
 def menu_focus():
     book = require_book()
     if not book:
         return
 
     while True:
-        title(f"4. 复习重点　当前教材：[{book['book_code']}] 《{book['book_name']}》")
+        title(f"5. 复习重点　当前教材：[{book['book_code']}] 《{book['book_name']}》")
         print("  1. 按重要程度列出重点（自动打分）")
         print("  2. 查看各章重点分布")
         print("  3. 导出复习提纲 markdown")
@@ -632,7 +790,8 @@ def export_outline_flow(book):
         ranked = search.extract_keys(chapter_rows)
         for score, detail, kp in ranked:
             mark = "**[重点]** " if kp["is_key"] or score >= 4 else ""
-            lines.append(f"- {mark}{kp['content']}")
+            page = f"　〔{kp['source_file']} 第 {kp['page_no']} 页〕" if kp["page_no"] else ""
+            lines.append(f"- {mark}{kp['content']}{page}")
             if detail:
                 lines.append(f"  - 命中信号：{'、'.join(detail)}")
         lines.append("")
@@ -668,14 +827,14 @@ def mark_key_flow(book):
     print(f"已{'取消' if kp['is_key'] else '设为'}重点：{kp['content'][:40]}…")
 
 
-# ================================================================ 5 习题练习
+# ================================================================ 6 习题练习
 def menu_quiz():
     book = require_book()
     if not book:
         return
 
     while True:
-        title(f"5. 习题练习　当前教材：[{book['book_code']}] 《{book['book_name']}》")
+        title(f"6. 习题练习　当前教材：[{book['book_code']}] 《{book['book_name']}》")
         print(f"题库共 {db.count_exercises(book['id'])} 道题")
         print("  1. 开始自测")
         print("  2. 录入新习题")
@@ -707,7 +866,7 @@ def menu_quiz():
 def quiz_flow(book):
     total = db.count_exercises(book["id"])
     if total == 0:
-        print("\n题库是空的。可以先用【2 录入新习题】加几道，或者导入演示数据。")
+        print("\n题库是空的。可以在【6 习题练习】里录入几道，或者导入演示数据。")
         return
 
     chapters = db.chapters_of(book["id"])
@@ -774,7 +933,7 @@ def quiz_flow(book):
     elif rate >= 60:
         print("基本会了，把错题再过一遍。")
     else:
-        print("建议回到【3 知识点检索】把相关原文重读一遍，再来一轮。")
+        print("建议回到【4 知识点检索】把相关原文重读一遍，再来一轮。")
     pause()
 
 
@@ -883,20 +1042,30 @@ def delete_exercise_flow(book):
         print("已删除。" if db.delete_exercise(target["id"]) else "删除失败。")
 
 
-# ================================================================ 6 学习统计
+# ================================================================ 7 学习统计
 def menu_stats():
     book = require_book()
     if not book:
         return
 
-    title(f"6. 学习统计　[{book['book_code']}] 《{book['book_name']}》")
+    title(f"7. 学习统计　[{book['book_code']}] 《{book['book_name']}》")
     kp_count = len(db.list_knowledge(book["id"]))
     ex_count = db.count_exercises(book["id"])
+    prog = db.progress(book["id"])
     print(f"知识点 {kp_count} 条　习题 {ex_count} 道")
+
+    print("\n复习进度：")
+    print(f"  已掌握 {prog['mastered']} 条　在学 {prog['learning']} 条　"
+          f"未开始 {prog['new']} 条")
+    print(f"  今日待复习 {db.count_due(book['id'])} 条，"
+          f"已复习 {db.reviewed_today(book['id'])} 条")
+    if prog["total"]:
+        print(f"  掌握率 {prog['mastered'] / prog['total'] * 100:.0f}%"
+              f"（复习间隔超过 21 天算掌握）")
 
     stats = db.chapter_stats(book["id"])
     if not stats:
-        print("\n还没有练习记录。到【5 习题练习】做一轮就有了。")
+        print("\n还没有做题记录，到【6 习题练习】做一轮就有了。")
         pause()
         return
 
@@ -923,13 +1092,13 @@ def menu_stats():
         print("\n薄弱章节（正确率低于 60%）：")
         for name, rate in sorted(weak, key=lambda item: item[1]):
             print(f"  · {name}　{rate:.0f}%")
-        print("\n建议：优先复习这些章节，在【4 复习重点】导出提纲看一遍。")
+        print("\n建议：优先复习这些章节，在【5 复习重点】导出提纲看一遍。")
     pause()
 
 
-# ================================================================ 7 AI 增强
+# ================================================================ 8 AI 增强
 def menu_ai():
-    title("7. AI 增强（可选）")
+    title("8. AI 增强（可选）")
     if config.ai_ready():
         print("状态：已启用")
         print(f"接口：{config.AI_BASE_URL}")
@@ -1008,10 +1177,16 @@ def menu_ai():
 def banner():
     print()
     line("═")
-    print("   课程复习助手  ·  课件知识库 + 重点提取 + 习题自测")
+    print("   课程复习助手  ·  间隔重复复习 + 课件知识库 + 习题自测")
     book = get_current_book()
     if book:
         print(f"   当前教材：[{book['book_code']}] 《{book['book_name']}》")
+        due = db.count_due(book["id"])
+        done = db.reviewed_today(book["id"])
+        if due:
+            print(f"   今日待复习 {due} 条　已复习 {done} 条")
+        else:
+            print(f"   今日没有待复习的内容　已复习 {done} 条")
     else:
         print("   当前教材：未选择")
     if config.ai_ready():
@@ -1024,13 +1199,14 @@ def banner():
 def main_menu():
     while True:
         banner()
-        print("  1. 教材与课程管理")
-        print("  2. 资料导入（课件 / 笔记）")
-        print("  3. 知识点检索")
-        print("  4. 复习重点")
-        print("  5. 习题练习")
-        print("  6. 学习统计")
-        print("  7. AI 增强（可选）")
+        print("  1. 今日复习")
+        print("  2. 教材与课程管理")
+        print("  3. 资料导入（课件 / 笔记）")
+        print("  4. 知识点检索")
+        print("  5. 复习重点")
+        print("  6. 习题练习")
+        print("  7. 学习统计")
+        print("  8. AI 增强（可选）")
         print("  0. 退出")
 
         choice = ask("\n请选择：")
@@ -1038,21 +1214,23 @@ def main_menu():
             print("\n再见，祝复习顺利。")
             return
         if choice == "1":
-            menu_textbook()
+            menu_review()
         elif choice == "2":
-            menu_import()
+            menu_textbook()
         elif choice == "3":
-            menu_search()
+            menu_import()
         elif choice == "4":
-            menu_focus()
+            menu_search()
         elif choice == "5":
-            menu_quiz()
+            menu_focus()
         elif choice == "6":
-            menu_stats()
+            menu_quiz()
         elif choice == "7":
+            menu_stats()
+        elif choice == "8":
             menu_ai()
         else:
-            print("没有这个选项，请输入 0-7。")
+            print("没有这个选项，请输入 0-8。")
 
 
 def main():
