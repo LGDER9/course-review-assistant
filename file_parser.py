@@ -19,8 +19,15 @@ PPT_SUFFIXES = {".pptx"}
 # 章节标题的常见写法：第3章 / 第三章 / 3.1 / 一、
 CHAPTER_PATTERNS = [
     re.compile(r"^\s*第\s*[0-9一二三四五六七八九十百]+\s*[章节讲课]"),
-    re.compile(r"^\s*\d+(\.\d+){0,2}\s*[、.．)）]?\s*\S"),
+    re.compile(r"^\s*\d{1,2}(\.\d{1,2}){0,2}\s*[、.．)）]?\s*\S"),
     re.compile(r"^\s*[一二三四五六七八九十]+\s*[、.．]"),
+]
+
+# 这些看起来像标题、其实是日期或页码，不能当章节
+NOT_CHAPTER = [
+    re.compile(r"^\s*\d{4}\s*年"),          # 2019 年 8 月 29 日
+    re.compile(r"^\s*\d{1,3}\s*$"),          # 纯数字，页码
+    re.compile(r"^\s*[（(]?\s*第?\s*\d+\s*[页版]\s*[）)]?\s*$"),
 ]
 
 
@@ -113,9 +120,18 @@ def extract_any(path):
 
 
 # ---------------------------------------------------------------- 切分
+def _merge_cjk_space(text):
+    """去掉两个汉字之间的空格，中文排版不需要字间空格。"""
+    return re.sub(r"(?<=[\u4e00-\u9fff]) (?=[\u4e00-\u9fff])", "", text)
+
+
 def _normalize(text):
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"[ \t\u3000]+", " ", text)
+    # 把各种横向空白（普通空格、全角空格、不换行空格等）统一成一个半角空格
+    text = re.sub(r"[^\S\n]+", " ", text)
+    # 有些 PDF 的文字层会在每个汉字之间插入空格，例如「共 青 团 中 央」，
+    # 这样检索「共青团」就匹配不到了，所以把两个汉字之间的空格去掉。
+    text = _merge_cjk_space(text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
@@ -144,6 +160,9 @@ def detect_chapter(line, current):
     stripped = line.strip()
     if not stripped or len(stripped) > 30:
         return current
+    for pattern in NOT_CHAPTER:
+        if pattern.match(stripped):
+            return current
     for pattern in CHAPTER_PATTERNS:
         if pattern.match(stripped) and not stripped.endswith("。"):
             return stripped
@@ -151,6 +170,21 @@ def detect_chapter(line, current):
     if re.match(r"^（第\s*\d+\s*页）$", stripped):
         return current
     return current
+
+
+def _is_noise(text, chapter):
+    """
+    过滤掉明显不是知识点的内容：
+    - 和章节标题完全一样（PPT 的页眉重复）
+    - 纯英文的短标题，比如幻灯片上的英文副标题
+    """
+    stripped = text.strip()
+    if stripped == chapter.strip():
+        return True
+    if not re.search(r"[\u4e00-\u9fff]", stripped):
+        if len(stripped.split()) <= 10:
+            return True
+    return False
 
 
 def split_points(text, min_len=20, max_len=500):
@@ -178,11 +212,14 @@ def split_points(text, min_len=20, max_len=500):
         block = " ".join(buffer).strip()
         buffer = []
         block = re.sub(r"（第\s*\d+\s*页）", "", block).strip()
+        block = _merge_cjk_space(block)   # 多行拼接后又插回了汉字间的空格，这里再合一次
         if len(block) < min_len:
+            return
+        if _is_noise(block, chapter):
             return
         for chunk in _split_long(block, max_len):
             chunk = chunk.strip()
-            if len(chunk) >= min_len:
+            if len(chunk) >= min_len and not _is_noise(chunk, chapter):
                 points.append((chapter, chunk))
 
     for line in text.split("\n"):
