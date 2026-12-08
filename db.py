@@ -1,0 +1,329 @@
+# -*- coding: utf-8 -*-
+"""
+db.py —— 数据层
+
+本项目所有 SQLite 读写都集中在这个文件里。
+main.py 只调用这里的函数，不直接拼 SQL，这样代码分层清晰，也方便测试。
+
+四张表：
+    textbook        教材（用编号 book_code 定位，比如 DS-001）
+    knowledge_point 知识点（一段从课件里切出来的原文）
+    exercise        习题
+    attempt         每次作答记录（用于统计正确率、找薄弱章节）
+"""
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "data" / "review.db"
+
+
+# ---------------------------------------------------------------- 连接管理
+@contextmanager
+def get_conn():
+    """获取数据库连接，自动提交 / 出错回滚 / 最后关闭。"""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row          # 让查询结果可以按列名取值
+    conn.execute("PRAGMA foreign_keys = ON")  # 打开外键约束
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+# ---------------------------------------------------------------- 建表
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS textbook (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_code   TEXT NOT NULL UNIQUE,      -- 教材编号，期末换书就换这个
+    book_name   TEXT NOT NULL,
+    author      TEXT DEFAULT '',
+    course_name TEXT DEFAULT '',
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_point (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    textbook_id INTEGER NOT NULL,
+    chapter     TEXT DEFAULT '',
+    content     TEXT NOT NULL,
+    source_file TEXT DEFAULT '',
+    is_key      INTEGER DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    FOREIGN KEY (textbook_id) REFERENCES textbook(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS exercise (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    textbook_id INTEGER NOT NULL,
+    kp_id       INTEGER,
+    chapter     TEXT DEFAULT '',
+    qtype       TEXT DEFAULT '简答',
+    question    TEXT NOT NULL,
+    options     TEXT DEFAULT '',
+    answer      TEXT NOT NULL,
+    explanation TEXT DEFAULT '',
+    created_at  TEXT NOT NULL,
+    FOREIGN KEY (textbook_id) REFERENCES textbook(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS attempt (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    exercise_id INTEGER NOT NULL,
+    user_answer TEXT DEFAULT '',
+    is_correct  INTEGER NOT NULL,
+    created_at  TEXT NOT NULL,
+    FOREIGN KEY (exercise_id) REFERENCES exercise(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kp_book ON knowledge_point(textbook_id);
+CREATE INDEX IF NOT EXISTS idx_ex_book ON exercise(textbook_id);
+"""
+
+
+def init_db():
+    """建表，重复调用不会出错。"""
+    with get_conn() as conn:
+        conn.executescript(SCHEMA)
+
+
+# ---------------------------------------------------------------- 教材
+def add_textbook(book_code, book_name, author="", course_name=""):
+    """新增教材。编号重复时返回 False。"""
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO textbook (book_code, book_name, author, course_name, created_at)"
+                " VALUES (?,?,?,?,?)",
+                (book_code.strip(), book_name.strip(), author.strip(), course_name.strip(), now()),
+            )
+        return True
+    except sqlite3.IntegrityError:
+        return False
+
+
+def list_textbooks():
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT t.*, (SELECT COUNT(*) FROM knowledge_point k WHERE k.textbook_id=t.id) AS kp_count,"
+            " (SELECT COUNT(*) FROM exercise e WHERE e.textbook_id=t.id) AS ex_count"
+            " FROM textbook t ORDER BY t.id"
+        ).fetchall()
+
+
+def get_textbook(book_code):
+    """按教材编号查教材。"""
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT * FROM textbook WHERE book_code = ?", (book_code.strip(),)
+        ).fetchone()
+
+
+def get_textbook_by_id(textbook_id):
+    with get_conn() as conn:
+        return conn.execute("SELECT * FROM textbook WHERE id = ?", (textbook_id,)).fetchone()
+
+
+def update_textbook(book_code, **fields):
+    """修改教材信息，只允许改这几个字段。"""
+    allowed = {"book_name", "author", "course_name"}
+    sets, values = [], []
+    for key, value in fields.items():
+        if key in allowed:
+            sets.append(f"{key} = ?")
+            values.append(value)
+    if not sets:
+        return False
+    values.append(book_code.strip())
+    with get_conn() as conn:
+        cur = conn.execute(f"UPDATE textbook SET {', '.join(sets)} WHERE book_code = ?", values)
+        return cur.rowcount > 0
+
+
+def delete_textbook(book_code):
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM textbook WHERE book_code = ?", (book_code.strip(),))
+        return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------- 知识点
+def add_knowledge(textbook_id, chapter, content, source_file="", is_key=0):
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file, is_key, created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (textbook_id, chapter.strip(), content.strip(), source_file, int(is_key), now()),
+        )
+        return cur.lastrowid
+
+
+def add_knowledge_bulk(rows):
+    """批量插入，rows 里每项是 (textbook_id, chapter, content, source_file, is_key)。返回插入条数。"""
+    if not rows:
+        return 0
+    ts = now()
+    with get_conn() as conn:
+        conn.executemany(
+            "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file, is_key, created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            [(r[0], r[1], r[2], r[3], int(r[4]), ts) for r in rows],
+        )
+    return len(rows)
+
+
+def list_knowledge(textbook_id, chapter=None):
+    sql = "SELECT * FROM knowledge_point WHERE textbook_id = ?"
+    args = [textbook_id]
+    if chapter:
+        sql += " AND chapter = ?"
+        args.append(chapter)
+    sql += " ORDER BY id"
+    with get_conn() as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+def get_knowledge(kp_id):
+    with get_conn() as conn:
+        return conn.execute("SELECT * FROM knowledge_point WHERE id = ?", (kp_id,)).fetchone()
+
+
+def set_key(kp_id, is_key):
+    """标记 / 取消标记重点。"""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE knowledge_point SET is_key = ? WHERE id = ?", (int(is_key), kp_id)
+        )
+        return cur.rowcount > 0
+
+
+def delete_knowledge(kp_id):
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM knowledge_point WHERE id = ?", (kp_id,))
+        return cur.rowcount > 0
+
+
+def clear_knowledge(textbook_id):
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM knowledge_point WHERE textbook_id = ?", (textbook_id,))
+        return cur.rowcount
+
+
+def chapters_of(textbook_id):
+    """返回该教材下的章节及每章知识点数量。"""
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT chapter, COUNT(*) AS cnt FROM knowledge_point"
+            " WHERE textbook_id = ? GROUP BY chapter ORDER BY MIN(id)",
+            (textbook_id,),
+        ).fetchall()
+
+
+# ---------------------------------------------------------------- 习题
+def add_exercise(textbook_id, question, answer, chapter="", qtype="简答",
+                 options="", explanation="", kp_id=None):
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO exercise (textbook_id, kp_id, chapter, qtype, question, options,"
+            " answer, explanation, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (textbook_id, kp_id, chapter.strip(), qtype, question.strip(),
+             options.strip(), answer.strip(), explanation.strip(), now()),
+        )
+        return cur.lastrowid
+
+
+def list_exercises(textbook_id, chapter=None):
+    sql = "SELECT * FROM exercise WHERE textbook_id = ?"
+    args = [textbook_id]
+    if chapter:
+        sql += " AND chapter = ?"
+        args.append(chapter)
+    sql += " ORDER BY id"
+    with get_conn() as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+def count_exercises(textbook_id, chapter=None):
+    sql = "SELECT COUNT(*) AS c FROM exercise WHERE textbook_id = ?"
+    args = [textbook_id]
+    if chapter:
+        sql += " AND chapter = ?"
+        args.append(chapter)
+    with get_conn() as conn:
+        return conn.execute(sql, args).fetchone()["c"]
+
+
+def random_exercises(textbook_id, limit=5, chapter=None):
+    sql = "SELECT * FROM exercise WHERE textbook_id = ?"
+    args = [textbook_id]
+    if chapter:
+        sql += " AND chapter = ?"
+        args.append(chapter)
+    sql += " ORDER BY RANDOM() LIMIT ?"
+    args.append(int(limit))
+    with get_conn() as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+def delete_exercise(ex_id):
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM exercise WHERE id = ?", (ex_id,))
+        return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------- 作答记录
+def record_attempt(exercise_id, user_answer, is_correct):
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO attempt (exercise_id, user_answer, is_correct, created_at) VALUES (?,?,?,?)",
+            (exercise_id, user_answer, int(is_correct), now()),
+        )
+
+
+def chapter_stats(textbook_id):
+    """各章节练习情况，用于找薄弱点。"""
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT e.chapter AS chapter, COUNT(a.id) AS total,"
+            " SUM(a.is_correct) AS correct"
+            " FROM attempt a JOIN exercise e ON a.exercise_id = e.id"
+            " WHERE e.textbook_id = ? GROUP BY e.chapter ORDER BY e.chapter",
+            (textbook_id,),
+        ).fetchall()
+
+
+def wrong_book(textbook_id, limit=20):
+    """错题本：最后一次作答仍然错误的题目。"""
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT e.*, a.user_answer, a.created_at AS last_time FROM exercise e"
+            " JOIN attempt a ON a.id = ("
+            "     SELECT id FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1"
+            " )"
+            " WHERE e.textbook_id = ? AND a.is_correct = 0 ORDER BY a.id DESC LIMIT ?",
+            (textbook_id, int(limit)),
+        ).fetchall()
+
+
+def total_attempts():
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS total, SUM(is_correct) AS correct FROM attempt"
+        ).fetchone()
+        return row["total"] or 0, row["correct"] or 0
+
+
+if __name__ == "__main__":
+    init_db()
+    print("数据库初始化完成：", DB_PATH)

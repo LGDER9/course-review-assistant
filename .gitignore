@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 运行时数据：数据库、导出的提纲、当前教材状态
+data/*.db
+data/*.md
+data/state.json
+
+# 课件原始文件，体积大且可能涉及版权，不要提交
+*.pdf
+*.ppt
+*.pptx
+*.docx
+
+# 密钥，千万不要提交
+.env
+config_secret.py
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
