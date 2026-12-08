@@ -18,6 +18,7 @@ import db
 import demo_data
 import file_parser
 import linker
+import paper
 import search
 from main import _save_points, guess_title, normalize_answer, page_text
 
@@ -564,6 +565,7 @@ class QuizTab(ttk.Frame):
         self.size_box.set(str(config.QUIZ_SIZE))
         self.size_box.pack(side="left", padx=6)
         ttk.Button(top, text="开始自测", command=self.start).pack(side="left", padx=8)
+        ttk.Button(top, text="出模拟卷…", command=self.open_paper).pack(side="left")
         self.progress_label = tk.Label(top, text="", fg=MUTED, bg=BG, font=FONT)
         self.progress_label.pack(side="right")
 
@@ -618,6 +620,18 @@ class QuizTab(ttk.Frame):
         for child in self.judge_frame.winfo_children():
             child.destroy()
 
+    def open_paper(self):
+        """按题型占比出一套模拟卷。"""
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        if db.count_exercises(book["id"]) == 0:
+            messagebox.showinfo("题库是空的",
+                                "演示数据里自带了 14 道题，可以先点「资料导入」→「导入演示数据」。")
+            return
+        PaperDialog(self, self.app)
+
     def start(self):
         book = self.app.book
         if not book:
@@ -632,15 +646,21 @@ class QuizTab(ttk.Frame):
 
         chapter = self.chapter_box.get()
         chapter = None if chapter in ("", "全部章节") else chapter
+        available = db.count_exercises(book["id"], chapter)
+        if available == 0:
+            messagebox.showinfo("这个范围没有题",
+                                "这一章还没有录题。换一个章节，或者到「资料导入」补充课件后再录题。")
+            return
         try:
             size = max(1, int(self.size_box.get()))
         except ValueError:
             size = config.QUIZ_SIZE
-        size = min(size, db.count_exercises(book["id"], chapter))
+        size = min(size, available)
 
         self.questions = list(db.random_exercises(book["id"], limit=size, chapter=chapter))
         self.position = 0
         self.correct = 0
+        self.wrong = 0
         self._show_question()
 
     def _show_question(self):
@@ -651,11 +671,14 @@ class QuizTab(ttk.Frame):
             self.mode = "done"
             self.progress_label.configure(text="")
             self.question_label.configure(text="这一轮做完了。")
-            self._set_feedback(
-                f"本次得分：{self.correct}/{len(self.questions)}　"
-                f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%\n\n"
-                "错题对应的原文已经放回明天的复习队列，明天会自动出现。"
-            )
+            wrong = getattr(self, "wrong", 0)
+            summary = (f"本次得分：{self.correct}/{len(self.questions)}　"
+                       f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%")
+            if wrong:
+                summary += "\n\n错题对应的原文已经放回明天的复习队列，明天会自动出现。"
+            else:
+                summary += "\n\n全对，没有错题需要回流。"
+            self._set_feedback(summary)
             self.submit_btn.configure(state="disabled")
             self.app.tab_stats.refresh()
             return
@@ -710,6 +733,8 @@ class QuizTab(ttk.Frame):
         db.record_attempt(question["id"], self.answer_entry.get().strip(), 1 if ok else 0)
         if ok:
             self.correct += 1
+        else:
+            self.wrong += 1
 
         lines = ["✓ 答对了" if ok else f"✗ 答错了，正确答案：{question['answer']}"]
         if question["explanation"]:
@@ -730,6 +755,183 @@ class QuizTab(ttk.Frame):
     def _next(self):
         self.position += 1
         self._show_question()
+
+
+# ================================================================ 模拟卷
+class PaperDialog(tk.Toplevel):
+    """选范围、填总题数和各题型占比，实时显示会出几道。"""
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.book = app.book
+        self.title("出模拟卷")
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.transient(master.winfo_toplevel())
+        self.grab_set()
+
+        wrap = tk.Frame(self, bg=BG)
+        wrap.pack(fill="both", expand=True, padx=18, pady=14)
+
+        row = tk.Frame(wrap, bg=BG)
+        row.pack(fill="x")
+        tk.Label(row, text="范围", bg=BG, font=FONT).pack(side="left")
+        self.chapter_box = ttk.Combobox(row, state="readonly", width=18, font=FONT)
+        self.chapter_box.pack(side="left", padx=6)
+        tk.Label(row, text="总题数", bg=BG, font=FONT).pack(side="left", padx=(16, 0))
+        self.total_var = tk.StringVar(value="10")
+        self.total_var.trace_add("write", lambda *_a: self._preview())
+        ttk.Spinbox(row, from_=1, to=50, width=4, font=FONT,
+                    textvariable=self.total_var).pack(side="left", padx=6)
+
+        tk.Label(wrap, text="占比按题量算：填空 30% + 总题数 10 → 出 3 道填空",
+                 bg=BG, fg=MUTED, font=FONT_SMALL).pack(anchor="w", pady=(8, 0))
+
+        self.rows = tk.Frame(wrap, bg=BG)
+        self.rows.pack(fill="x", pady=(8, 4))
+
+        self.summary = tk.Label(wrap, text="", bg=BG, fg=MUTED, font=FONT_SMALL,
+                                anchor="w", justify="left", wraplength=470)
+        self.summary.pack(fill="x")
+
+        buttons = tk.Frame(wrap, bg=BG)
+        buttons.pack(fill="x", pady=(12, 0))
+        self.ok_btn = ttk.Button(buttons, text="生成", command=self._generate)
+        self.ok_btn.pack(side="right")
+        ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right", padx=8)
+
+        values = ["全部章节"]
+        if self.book:
+            values += [r["chapter"] or "未分章" for r in db.chapters_of(self.book["id"])]
+        self.chapter_box.configure(values=values)
+        self.chapter_box.current(0)
+        self.chapter_box.bind("<<ComboboxSelected>>", lambda _e: self._build_rows())
+
+        self.ratio_vars = {}
+        self._build_rows()
+
+    # ------------------------------------------------
+    def _chapter(self):
+        value = self.chapter_box.get()
+        return None if value in ("", "全部章节") else value
+
+    def _total(self):
+        try:
+            return min(50, max(1, int(float(self.total_var.get() or 10))))
+        except ValueError:
+            return 10
+
+    def _build_rows(self):
+        for child in self.rows.winfo_children():
+            child.destroy()
+        self.ratio_vars = {}
+
+        stocks = paper.types_with_stock(self.book["id"], self._chapter())
+        if not stocks:
+            tk.Label(self.rows, text="这个范围还没有题目。", bg=BG, font=FONT).pack(anchor="w")
+            self.ok_btn.configure(state="disabled")
+            self.summary.configure(text="")
+            return
+
+        self.ok_btn.configure(state="normal")
+        share = 100 // len(stocks)
+        for index, (qtype, stock) in enumerate(stocks):
+            line = tk.Frame(self.rows, bg=BG)
+            line.pack(fill="x", pady=2)
+            tk.Label(line, text=f"{paper.title_of(qtype)}（题库 {stock} 道）", bg=BG,
+                     font=FONT, width=20, anchor="w").pack(side="left")
+            value = 100 - share * (len(stocks) - 1) if index == 0 else share
+            var = tk.StringVar(value=str(value))
+            var.trace_add("write", lambda *_a: self._preview())
+            ttk.Spinbox(line, from_=0, to=100, width=5, font=FONT,
+                        textvariable=var).pack(side="left", padx=6)
+            tk.Label(line, text="%", bg=BG, font=FONT).pack(side="left")
+            estimate = tk.Label(line, text="", bg=BG, fg=MUTED, font=FONT_SMALL)
+            estimate.pack(side="left", padx=10)
+            self.ratio_vars[qtype] = (var, estimate)
+        self._preview()
+
+    def _ratios(self):
+        ratios = {}
+        for qtype, (var, _estimate) in self.ratio_vars.items():
+            try:
+                ratios[qtype] = max(0, int(float(var.get() or 0)))
+            except ValueError:
+                ratios[qtype] = 0
+        return ratios
+
+    def _preview(self):
+        if not self.ratio_vars:
+            return
+        stock = dict(paper.types_with_stock(self.book["id"], self._chapter()))
+        counts, notes = paper.allocate(self._ratios(), self._total(), stock)
+        for qtype, (_var, estimate) in self.ratio_vars.items():
+            estimate.configure(text=f"→ {counts[qtype]} 道")
+        parts = [f"{paper.title_of(q)} {n} 道" for q, n in counts.items() if n]
+        text = f"合计 {sum(counts.values())} 题：" + "、".join(parts) if parts else "这样分不出题来，检查一下占比"
+        if notes:
+            text += "\n" + "；".join(note.rstrip("。") for note in notes)
+        self.summary.configure(text=text)
+
+    def _generate(self):
+        if not self.ratio_vars:
+            return
+        result = paper.generate(self.book["id"], self._total(), self._ratios(),
+                                chapter=self._chapter())
+        if result["total"] == 0:
+            messagebox.showinfo("出不了卷", "这个配置下没有可用的题，调一下占比或换个章节。", parent=self)
+            return
+        PaperWindow(self.master, result, self.book, self._chapter())
+        self.destroy()
+
+
+class PaperWindow(tk.Toplevel):
+    """模拟卷预览，可以存成 Markdown 打印。"""
+
+    def __init__(self, master, data, book, chapter=None):
+        super().__init__(master)
+        self.book = book
+        self.title(f"模拟卷预览 · {book['book_name']}")
+        self.geometry("880x720")
+        self.configure(bg=BG)
+
+        minutes = max(20, round(data["total"] * 6 / 5) * 5)
+        self.content = paper.to_markdown(data, book["book_code"], book["book_name"],
+                                         chapter=chapter, minutes=minutes)
+
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill="both", expand=True, padx=12, pady=10)
+        text = read_only_text(body, height=28, bg="#ffffff")
+        text.configure(highlightthickness=1, highlightbackground="#e5e8ed")
+        text.pack(side="left", fill="both", expand=True)
+        bar = ttk.Scrollbar(body, command=text.yview)
+        bar.pack(side="right", fill="y")
+        text.configure(yscrollcommand=bar.set)
+        set_text(text, self.content)
+
+        buttons = tk.Frame(self, bg=BG)
+        buttons.pack(fill="x", padx=12, pady=(0, 10))
+        ttk.Button(buttons, text="保存为 Markdown…", command=self.save).pack(side="left")
+        ttk.Button(buttons, text="关闭", command=self.destroy).pack(side="right")
+        tk.Label(buttons, text=f"共 {data['total']} 题，满分 {data['full_score']} 分，"
+                               f"建议 {minutes} 分钟", bg=BG, fg=MUTED,
+                 font=FONT_SMALL).pack(side="left", padx=10)
+
+    def save(self):
+        data_dir = Path(__file__).resolve().parent / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        path = filedialog.asksaveasfilename(
+            parent=self, title="保存模拟卷",
+            initialdir=str(data_dir),
+            initialfile=paper.default_filename(self.book["book_code"]),
+            defaultextension=".md",
+            filetypes=[("Markdown", "*.md"), ("文本文件", "*.txt")],
+        )
+        if not path:
+            return
+        Path(path).write_text(self.content, encoding="utf-8")
+        messagebox.showinfo("已保存", f"已保存到：\n{path}", parent=self)
 
 
 # ================================================================ 学习统计

@@ -27,6 +27,7 @@ import db
 import demo_data
 import file_parser
 import linker
+import paper
 import search
 import srs
 
@@ -859,7 +860,8 @@ def menu_quiz():
         print("  3. 查看题库")
         print("  4. 错题本")
         print("  5. 用 AI 依据某段原文出题（可选）")
-        print("  6. 删除习题")
+        print("  6. 生成一套模拟卷")
+        print("  7. 删除习题")
         print("  0. 返回主菜单")
 
         choice = ask("\n请选择：")
@@ -876,9 +878,84 @@ def menu_quiz():
         elif choice == "5":
             ai_quiz_flow(book)
         elif choice == "6":
+            paper_flow(book)
+        elif choice == "7":
             delete_exercise_flow(book)
         else:
             print("没有这个选项。")
+
+
+def paper_flow(book):
+    """按题型占比出一套模拟卷。"""
+    if not paper.types_with_stock(book["id"]):
+        print("\n题库是空的，出不了卷子。先录入几道题，或者导入演示数据。")
+        return
+
+    chapters = db.chapters_of(book["id"])
+    chapter = None
+    if chapters:
+        print("\n出卷范围：")
+        print("  0. 全书")
+        for index, row in enumerate(chapters, start=1):
+            count = len(db.list_exercises(book["id"], row["chapter"]))
+            print(f"  {index}. {row['chapter']}（{count} 道）")
+        pick = ask("选择（回车默认全书）：")
+        if pick and pick.isdigit() and 1 <= int(pick) <= len(chapters):
+            chapter = chapters[int(pick) - 1]["chapter"]
+
+    stock = dict(paper.types_with_stock(book["id"], chapter))
+    total_stock = sum(stock.values())
+    if total_stock == 0:
+        print("这个范围里没有题，换个范围试试。")
+        return
+
+    print(f"\n可用题型（共 {total_stock} 道）：")
+    for name, count in stock.items():
+        print(f"  {name}　{count} 道")
+
+    default_total = min(10, total_stock)
+    text = ask(f"\n这套卷子出几道题（回车默认 {default_total}）：")
+    total = int(text) if text.isdigit() and int(text) > 0 else default_total
+
+    print("\n填各题型占的百分比，不出的填空格或 0。")
+    ratios = {}
+    for name, count in stock.items():
+        value_text = ask(f"  {name}（题库 {count} 道）占 %：")
+        value = float(value_text) if value_text and re.fullmatch(r"\d+(\.\d+)?", value_text) else 0.0
+        ratios[name] = value
+    if not any(ratios.values()):
+        print("占比都没填，就按各题型平均分配。")
+        ratios = {name: 1.0 for name in stock}
+
+    counts, notes = paper.allocate(ratios, total, dict(stock))
+    plan = "、".join(f"{name} {count} 道" for name, count in counts.items() if count)
+    if not plan:
+        print("按这个设置出不了题，检查一下占比。")
+        return
+    print(f"\n计划出 {sum(counts.values())} 题：{plan}")
+    for note in notes:
+        print(f"※ {note}")
+    if ask("\n就这样出？（回车确认，输入 n 重来）：") in ("n", "N", "no"):
+        return
+
+    result = paper.generate(book["id"], total, ratios, chapter=chapter)
+    if result["total"] == 0:
+        print("一道题也没抽到，可能是题库刚被清空了。")
+        return
+
+    print("\n" + "=" * 60)
+    print(paper.to_text(result, book["book_code"], book["book_name"], chapter=chapter))
+    print("=" * 60)
+
+    save = ask("\n保存成 Markdown 好打印？（回车保存，输入 n 不保存）：")
+    if save not in ("n", "N", "no"):
+        minutes = max(30, result["total"] * 6)
+        content = paper.to_markdown(result, book["book_code"], book["book_name"],
+                                    chapter=chapter, minutes=minutes)
+        out_path = BASE_DIR / "data" / paper.default_filename(book["book_code"])
+        out_path.write_text(content, encoding="utf-8")
+        print(f"已保存：{out_path}")
+    pause()
 
 
 def push_back_hint(book, question):
