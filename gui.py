@@ -9,6 +9,7 @@ gui.py —— 图形界面版本（tkinter，Python 自带，不需要额外安�
     python gui.py
 """
 
+import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from pathlib import Path
@@ -366,6 +367,7 @@ class SearchTab(ttk.Frame):
         actions.pack(fill="x", pady=(8, 0))
         ttk.Button(actions, text="加入今日复习", command=self.add_to_review).pack(side="left")
         ttk.Button(actions, text="标记/取消重点", command=self.toggle_key).pack(side="left", padx=8)
+        ttk.Button(actions, text="删除这条", command=self.delete_current).pack(side="left")
         self.hint = tk.Label(actions, text="", fg=MUTED, bg=BG, font=FONT_SMALL)
         self.hint.pack(side="left", padx=8)
 
@@ -447,6 +449,21 @@ class SearchTab(ttk.Frame):
         db.set_key(kp["id"], 0 if kp["is_key"] else 1)
         self.do_search()
 
+    def delete_current(self):
+        """删掉选中的这一条。误导入、重复导入的残渣靠它清理。"""
+        kp = self._current()
+        if not kp:
+            messagebox.showinfo("提示", "先在左边选中一条结果。")
+            return
+        preview = kp["content"].replace("\n", " ")[:60]
+        if not messagebox.askyesno("删除这一条？",
+                                   f"{preview}…\n\n删除后不可恢复。",
+                                   parent=self):
+            return
+        db.delete_knowledge(kp["id"])
+        self.do_search()
+        self.hint.configure(text="已删除 1 条")
+
 
 # ================================================================ 资料导入
 class ImportTab(ttk.Frame):
@@ -464,6 +481,7 @@ class ImportTab(ttk.Frame):
         ttk.Button(actions, text="选择文件…", command=self.pick_file).pack(side="left")
         ttk.Button(actions, text="选择文件夹…", command=self.pick_folder).pack(side="left", padx=8)
         ttk.Button(actions, text="新建教材…", command=self.new_book).pack(side="left")
+        ttk.Button(actions, text="清理重复条目", command=self.dedupe).pack(side="left", padx=8)
         ttk.Button(actions, text="导入演示数据", command=self.load_demo).pack(side="right")
 
         self.log = read_only_text(self, height=16)
@@ -507,6 +525,7 @@ class ImportTab(ttk.Frame):
             return
 
         total = 0
+        skipped_total = 0
         for path in paths:
             self._log(f"正在解析 {path.name} …")
             self.update()
@@ -515,12 +534,17 @@ class ImportTab(ttk.Frame):
                 self._log(f"  ✗ {message}")
                 continue
             points = file_parser.split_points(text)
-            count = _save_points(book, points, path.name)
+            count, skipped = _save_points(book, points, path.name)
             total += count
-            self._log(f"  ✓ {message}，切出 {len(points)} 条知识点，入库 {count} 条")
+            skipped_total += skipped
+            note = f"，跳过 {skipped} 条重复" if skipped else ""
+            self._log(f"  ✓ {message}，切出 {len(points)} 条知识点，入库 {count} 条{note}")
 
-        if total:
-            self._log(f"—— 完成，本次共新增 {total} 条。")
+        if total or skipped_total:
+            summary = f"—— 完成，本次共新增 {total} 条"
+            if skipped_total:
+                summary += f"，跳过 {skipped_total} 条和已有内容完全相同的条目"
+            self._log(summary + "。")
             self.app.refresh_all()
         else:
             self._log("—— 没有新增内容。")
@@ -537,6 +561,19 @@ class ImportTab(ttk.Frame):
             self.app.reload_books(select=code.strip())
         else:
             messagebox.showwarning("已存在", f"编号 {code} 已经被占用了。")
+
+    def dedupe(self):
+        """清理以前重复导入留下的副本。"""
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先选择教材。")
+            return
+        removed = db.dedupe_knowledge(book["id"])
+        if removed:
+            self._log(f"已清理 {removed} 条重复知识点，保留的是最早那条（复习进度也保留）。")
+            self.app.refresh_all()
+        else:
+            self._log("检查完了，没有重复条目。")
 
     def load_demo(self):
         _book, message = demo_data.load_demo(force=True)
@@ -603,7 +640,8 @@ class QuizTab(ttk.Frame):
         keep = self.chapter_box.get()
         values = ["全部章节"]
         if book:
-            values += [row["chapter"] or "未分章" for row in db.chapters_of(book["id"])]
+            # 只列有题的章节：有知识点但没录题的那一章，选了也做不了，干脆不出现
+            values += [row["chapter"] or "未分章" for row in db.exercise_chapters(book["id"])]
         self.chapter_box.configure(values=values)
         if keep in values:
             self.chapter_box.set(keep)      # 切页签回来时保留原来的选择
@@ -803,7 +841,7 @@ class PaperDialog(tk.Toplevel):
 
         values = ["全部章节"]
         if self.book:
-            values += [r["chapter"] or "未分章" for r in db.chapters_of(self.book["id"])]
+            values += [r["chapter"] or "未分章" for r in db.exercise_chapters(self.book["id"])]
         self.chapter_box.configure(values=values)
         self.chapter_box.current(0)
         self.chapter_box.bind("<<ComboboxSelected>>", lambda _e: self._build_rows())
@@ -972,7 +1010,7 @@ class StatsTab(ttk.Frame):
             return
 
         progress = db.progress(book["id"])
-        total, correct = db.total_attempts()
+        total, correct = db.total_attempts(book["id"])
         rate = f"{correct / total * 100:.0f}%" if total else "—"
         self.summary.configure(
             text=f"知识点 {progress['total']} 条　已掌握 {progress['mastered']} 条　"
@@ -995,8 +1033,45 @@ class StatsTab(ttk.Frame):
 
 
 # ================================================================ 入口
+def _enable_dpi_awareness():
+    """
+    告诉 Windows「我自己会按缩放渲染」。
+    不声明的话，系统会把 100% 的位图在 150% 屏幕上直接拉大，看起来一片糊。
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        from ctypes import windll
+        windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+
+
+def _scale_for_dpi(app):
+    """
+    声明 DPI 感知之后，Tk 的字体得按实际 DPI 换算，否则字会变小一圈；
+    窗口尺寸也要跟着放大一倍缩放比例，不然字大了、框没大，内容就挤成一团。
+    """
+    try:
+        dpi = app.winfo_fpixels("1i")
+    except Exception:
+        return
+    app.tk.call("tk", "scaling", max(1.0, dpi / 72.0))   # 96 DPI → 1.33，和默认一致
+
+    factor = max(1.0, dpi / 96.0)
+    if factor < 1.05:
+        return
+    # 放大后的窗口不能比屏幕还高，超了就往回收
+    max_w = app.winfo_screenwidth() - 80
+    max_h = app.winfo_screenheight() - 100
+    app.geometry(f"{min(int(1080 * factor), max_w)}x{min(int(760 * factor), max_h)}")
+    app.minsize(min(int(940 * factor), max_w), min(int(640 * factor), max_h))
+
+
 def run():
+    _enable_dpi_awareness()
     app = App()
+    _scale_for_dpi(app)
     app.mainloop()
 
 

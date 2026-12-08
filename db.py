@@ -28,7 +28,7 @@ DB_PATH = BASE_DIR / "data" / "review.db"
 def get_conn():
     """获取数据库连接，自动提交 / 出错回滚 / 最后关闭。"""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=5)   # 命令行版和图形版同时开着时，别一撞就报锁
     conn.row_factory = sqlite3.Row          # 让查询结果可以按列名取值
     conn.execute("PRAGMA foreign_keys = ON")  # 打开外键约束
     try:
@@ -132,6 +132,7 @@ def _ensure_column(conn, table, column, ddl):
 def init_db():
     """建表，重复调用不会出错；顺便给老数据库补列。"""
     with get_conn() as conn:
+        conn.execute("PRAGMA journal_mode = WAL")   # 读多写少，WAL 比默认模式顺手
         conn.executescript(SCHEMA)
         for column, ddl in MIGRATIONS:
             _ensure_column(conn, "knowledge_point", column, ddl)
@@ -213,27 +214,49 @@ def add_knowledge(textbook_id, chapter, content, source_file="", is_key=0, page_
         return cur.lastrowid
 
 
-def add_knowledge_bulk(rows):
+def add_knowledge_bulk(rows, skip_duplicates=True):
     """
     批量插入，rows 里每项是 (textbook_id, chapter, content, source_file, is_key[, page_no])。
     页面页码可以不传，默认 0。新导入的内容当天就进入复习队列。
-    返回插入条数。
+
+    同一本书里内容完全相同的条目会被跳过（同一份课件重复导入不会翻倍），
+    返回 (插入条数, 跳过条数)。
     """
     if not rows:
-        return 0
+        return 0, 0
     ts = now()
     day = today()
-    values = []
-    for item in rows:
-        page = item[5] if len(item) > 5 else 0
-        values.append((item[0], item[1], item[2], item[3], int(item[4]), int(page), ts, day))
+    inserted = 0
+    skipped = 0
     with get_conn() as conn:
-        conn.executemany(
-            "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file,"
-            " is_key, page_no, created_at, due_date) VALUES (?,?,?,?,?,?,?,?)",
-            values,
-        )
-    return len(rows)
+        existing = set()
+        if skip_duplicates:
+            for book_id in {item[0] for item in rows}:
+                for row in conn.execute(
+                    "SELECT TRIM(content) AS c FROM knowledge_point WHERE textbook_id = ?",
+                    (book_id,),
+                ):
+                    existing.add((book_id, row["c"]))
+
+        values = []
+        for item in rows:
+            page = item[5] if len(item) > 5 else 0
+            key = (item[0], str(item[2]).strip())
+            if skip_duplicates and key in existing:
+                skipped += 1
+                continue
+            existing.add(key)
+            values.append((item[0], item[1], item[2], item[3], int(item[4]),
+                           int(page), ts, day))
+            inserted += 1
+
+        if values:
+            conn.executemany(
+                "INSERT INTO knowledge_point (textbook_id, chapter, content, source_file,"
+                " is_key, page_no, created_at, due_date) VALUES (?,?,?,?,?,?,?,?)",
+                values,
+            )
+    return inserted, skipped
 
 
 def list_knowledge(textbook_id, chapter=None):
@@ -273,11 +296,35 @@ def clear_knowledge(textbook_id):
         return cur.rowcount
 
 
+def dedupe_knowledge(textbook_id):
+    """删掉内容完全重复的知识点，保留最早那条（连同它的复习进度）。返回删除条数。"""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM knowledge_point WHERE textbook_id = ? AND id NOT IN ("
+            "    SELECT MIN(id) FROM knowledge_point WHERE textbook_id = ?"
+            "    GROUP BY TRIM(content))",
+            (textbook_id, textbook_id),
+        )
+        return cur.rowcount
+
+
 def chapters_of(textbook_id):
     """返回该教材下的章节及每章知识点数量。"""
     with get_conn() as conn:
         return conn.execute(
             "SELECT chapter, COUNT(*) AS cnt FROM knowledge_point"
+            " WHERE textbook_id = ? GROUP BY chapter ORDER BY MIN(id)",
+            (textbook_id,),
+        ).fetchall()
+
+
+def exercise_chapters(textbook_id):
+    """习题实际分布在哪些章节。
+    和知识点章节不一定一致（有的一章只导了课件、还没录题），出题只认这个。
+    """
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT chapter, COUNT(*) AS cnt FROM exercise"
             " WHERE textbook_id = ? GROUP BY chapter ORDER BY MIN(id)",
             (textbook_id,),
         ).fetchall()
@@ -369,11 +416,16 @@ def wrong_book(textbook_id, limit=20):
         ).fetchall()
 
 
-def total_attempts():
+def total_attempts(textbook_id=None):
+    """累计作答次数与答对数。传了 textbook_id 就只算这本书，避免几本书混在一起。"""
+    sql = ("SELECT COUNT(*) AS total, SUM(a.is_correct) AS correct"
+           " FROM attempt a JOIN exercise e ON e.id = a.exercise_id")
+    args = []
+    if textbook_id:
+        sql += " WHERE e.textbook_id = ?"
+        args.append(textbook_id)
     with get_conn() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS total, SUM(is_correct) AS correct FROM attempt"
-        ).fetchone()
+        row = conn.execute(sql, args).fetchone()
         return row["total"] or 0, row["correct"] or 0
 
 

@@ -462,6 +462,7 @@ def menu_import():
         print("  2. 批量导入整个文件夹")
         print("  3. 手动粘贴一段文字")
         print("  4. 查看已导入资料")
+        print("  5. 清理重复条目（以前重复导入留下的）")
         print("  0. 返回主菜单")
 
         choice = ask("\n请选择：")
@@ -475,12 +476,31 @@ def menu_import():
             import_manual_flow(book)
         elif choice == "4":
             show_materials(book)
+        elif choice == "5":
+            dedupe_flow(book)
         else:
             print("没有这个选项。")
 
 
+def dedupe_flow(book):
+    """把历史上重复导入同一条内容的副本删掉，保留最早那条。"""
+    rows = db.list_knowledge(book["id"])
+    before = len(rows)
+    if before == 0:
+        print("\n这本书还没有知识点。")
+        return
+    print(f"\n当前 {before} 条知识点，检查重复…")
+    removed = db.dedupe_knowledge(book["id"])
+    if removed:
+        print(f"删掉 {removed} 条重复副本，剩下 {before - removed} 条。")
+        print("保留的是最早那条，它的复习进度也保留了。")
+    else:
+        print("没有重复条目，不用清理。")
+    pause()
+
+
 def _save_points(book, points, source_name):
-    """把切好的知识点写库，返回条数。points 里每条是 (章节, 内容, 页码)。"""
+    """把切好的知识点写库，返回 (入库条数, 跳过条数)。points 里每条是 (章节, 内容, 页码)。"""
     rows = []
     for item in points:
         chapter, content = item[0], item[1]
@@ -523,8 +543,10 @@ def import_file_flow(book):
     if not confirm(f"\n共 {len(points)} 条，确认导入？(y/n) "):
         print("已取消。")
         return
-    count = _save_points(book, points, path.name)
+    count, skipped = _save_points(book, points, path.name)
     print(f"已导入 {count} 条知识点，来源标记为 {path.name}。")
+    if skipped:
+        print(f"其中 {skipped} 条和书里已有内容完全相同，已经跳过（同一份课件导两次不会翻倍）。")
 
 
 def import_folder_flow(book):
@@ -551,14 +573,20 @@ def import_folder_flow(book):
         return
 
     total = 0
+    skipped_all = 0
     for item in files:
         points, message = file_parser.parse_file_to_points(item)
         if points:
-            total += _save_points(book, points, item.name)
-            print(f"  {item.name}：{len(points)} 条")
+            count, skipped = _save_points(book, points, item.name)
+            total += count
+            skipped_all += skipped
+            note = f"，跳过 {skipped} 条重复" if skipped else ""
+            print(f"  {item.name}：{len(points)} 条，入库 {count} 条{note}")
         else:
             print(f"  {item.name}：跳过（{message}）")
     print(f"\n合计导入 {total} 条知识点。")
+    if skipped_all:
+        print(f"另有 {skipped_all} 条重复内容被跳过。")
 
 
 def import_manual_flow(book):
@@ -580,8 +608,10 @@ def import_manual_flow(book):
     if not confirm(f"将保存 {len(points)} 条，确认？(y/n) "):
         print("已取消。")
         return
-    count = _save_points(book, points, "手动录入")
+    count, skipped = _save_points(book, points, "手动录入")
     print(f"已保存 {count} 条。")
+    if skipped:
+        print(f"跳过 {skipped} 条已有的重复内容。")
 
 
 def show_materials(book):
@@ -891,14 +921,13 @@ def paper_flow(book):
         print("\n题库是空的，出不了卷子。先录入几道题，或者导入演示数据。")
         return
 
-    chapters = db.chapters_of(book["id"])
+    chapters = db.exercise_chapters(book["id"])
     chapter = None
     if chapters:
         print("\n出卷范围：")
         print("  0. 全书")
         for index, row in enumerate(chapters, start=1):
-            count = len(db.list_exercises(book["id"], row["chapter"]))
-            print(f"  {index}. {row['chapter']}（{count} 道）")
+            print(f"  {index}. {row['chapter'] or '未分章'}（{row['cnt']} 道）")
         pick = ask("选择（回车默认全书）：")
         if pick and pick.isdigit() and 1 <= int(pick) <= len(chapters):
             chapter = chapters[int(pick) - 1]["chapter"]
@@ -976,12 +1005,11 @@ def quiz_flow(book):
         print("\n题库是空的。可以在【6 习题练习】里录入几道，或者导入演示数据。")
         return
 
-    chapters = db.chapters_of(book["id"])
-    print("\n可选章节：")
+    chapters = db.exercise_chapters(book["id"])
+    print("\n可选章节（只列有题的章节）：")
     print("  0. 全部章节")
     for index, row in enumerate(chapters, start=1):
-        count = db.count_exercises(book["id"], row["chapter"])
-        print(f"  {index}. {row['chapter']}（{count} 道）")
+        print(f"  {index}. {row['chapter'] or '未分章'}（{row['cnt']} 道）")
     pick = ask("选择章节（回车默认全部）：")
     chapter = None
     if pick and pick.isdigit() and 1 <= int(pick) <= len(chapters):
@@ -1202,10 +1230,10 @@ def menu_stats():
         if total >= 2 and rate < 60:
             weak.append((name, rate))
 
-    total_all, correct_all = db.total_attempts()
+    total_all, correct_all = db.total_attempts(book["id"])
     if total_all:
         print()
-        print(f"累计作答 {total_all} 次，总正确率 {correct_all / total_all * 100:.0f}%")
+        print(f"本书累计作答 {total_all} 次，正确率 {correct_all / total_all * 100:.0f}%")
 
     if weak:
         print("\n薄弱章节（正确率低于 60%）：")
