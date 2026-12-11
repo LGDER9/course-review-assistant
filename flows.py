@@ -19,6 +19,7 @@ import export
 import file_parser
 import grading
 import linker
+import mathcheck
 import outline
 import paper
 import questions
@@ -942,7 +943,22 @@ def quiz_flow(book):
             return
 
         qtype = question["qtype"]
-        if qtype in ("简答", "论述", "问答"):
+        if qtype == "计算":
+            print(f"\n参考答案：{question['answer']}")
+            if question["explanation"]:
+                print(f"解析：{question['explanation']}")
+            result = mathcheck.compare(question["answer"], answer)
+            print()
+            print(mathcheck.describe(result))
+            choice = ask(f"\n按算出来的结果判为「{'对' if result['ok'] else '错'}」：直接回车采纳，"
+                         "输入 y 判对 / n 判错：")
+            if choice is not None and choice.lower() in ("y", "是", "1"):
+                is_correct = 1
+            elif choice is not None and choice.lower() in ("n", "否", "0"):
+                is_correct = 0
+            else:
+                is_correct = 1 if result["ok"] else 0
+        elif qtype in ("简答", "论述", "问答"):
             print(f"\n参考答案：{question['answer']}")
             if question["explanation"]:
                 print(f"解析：{question['explanation']}")
@@ -987,7 +1003,7 @@ def quiz_flow(book):
 
 def add_exercise_flow(book):
     print()
-    print("题型可选：选择 / 填空 / 简答")
+    print("题型可选：选择 / 填空 / 判断 / 简答 / 计算")
     qtype = ask("题型（回车默认简答）：") or "简答"
     chapters = [row["chapter"] for row in db.chapters_of(book["id"])]
     if chapters:

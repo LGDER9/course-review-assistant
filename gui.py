@@ -15,12 +15,14 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from pathlib import Path
 
 import config
+import bulk_import
 import db
 import demo_data
 import export
 import file_parser
 import grading
 import linker
+import mathcheck
 import outline
 import paper
 import questions
@@ -793,6 +795,10 @@ class QuizTab(ttk.Frame):
         tools.pack(fill="x", padx=24, pady=(0, 4))
         ttk.Button(tools, text="录入习题…", style="Ghost.TButton",
                    command=self.add_exercise).pack(side="left")
+        ttk.Button(tools, text="批量导入…", style="Ghost.TButton",
+                   command=self.bulk_import).pack(side="left", padx=8)
+        ttk.Button(tools, text="模板", style="Ghost.TButton",
+                   command=self.save_template).pack(side="left")
         ttk.Button(tools, text="错题本…", style="Ghost.TButton",
                    command=self.open_wrong_book).pack(side="left", padx=8)
         tk.Label(tools, text="题库不够时在这里补录；做错的题会进错题本。",
@@ -863,7 +869,7 @@ class QuizTab(ttk.Frame):
             return
         if db.count_exercises(book["id"]) == 0:
             messagebox.showinfo("题库是空的",
-                                "演示数据里自带了 14 道题，可以先点「资料导入」→「导入演示数据」。")
+                                "演示数据里自带了 17 道题，可以先点「资料导入」→「导入演示数据」。")
             return
         PaperDialog(self, self.app)
 
@@ -873,6 +879,47 @@ class QuizTab(ttk.Frame):
             messagebox.showinfo("提示", "请先导入教材或演示数据。")
             return
         AddExerciseDialog(self, self.app)
+
+    def save_template(self):
+        """把题库模板存到 data/ 下，用户填完再用「批量导入」读回来。"""
+        target = Path(__file__).resolve().parent / "data" / "题库模板.csv"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Excel 直接双击打开时靠 BOM 认出 UTF-8，中文才不会乱码
+        target.write_text(bulk_import.template_csv(), encoding="utf-8-sig")
+        messagebox.showinfo("模板已保存",
+                            f"已存到：\n{target}\n\n"
+                            "用 Excel 或 WPS 打开，照着三行示例往下填就行。"
+                            "题型可以写「计算」，答案写算式（比如 1000+(6-1)*5）会按数值判分。")
+
+    def bulk_import(self):
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        path = filedialog.askopenfilename(
+            title="选择题库表格（CSV 或从 Excel 复制的 txt）",
+            filetypes=[("表格文件", "*.csv *.txt"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+
+        items, errors = bulk_import.parse_file(path)
+        for item in items:
+            db.add_exercise(book["id"], item["question"], item["answer"],
+                            chapter=item["chapter"], qtype=item["qtype"],
+                            options=item["options"], explanation=item["explanation"])
+        self.refresh()
+
+        lines = [f"导入 {len(items)} 道题。"]
+        if errors:
+            lines.append(f"跳过 {len(errors)} 行：")
+            for row_no, reason in errors[:6]:
+                lines.append(f"　第 {row_no} 行：{reason}")
+            if len(errors) > 6:
+                lines.append(f"　……还有 {len(errors) - 6} 行，先修前几条再导一次。")
+        if not items and not errors:
+            lines.append("文件里没有数据行，先点「模板」拿一份示例。")
+        messagebox.showinfo("批量导入", "\n".join(lines), parent=self)
 
     def open_wrong_book(self):
         book = self.app.book
@@ -889,7 +936,7 @@ class QuizTab(ttk.Frame):
         total = db.count_exercises(book["id"])
         if total == 0:
             messagebox.showinfo("题库是空的",
-                                "演示数据里自带了 14 道题，可以先点「资料导入」→「导入演示数据」。\n"
+                                "演示数据里自带了 17 道题，可以先点「资料导入」→「导入演示数据」。\n"
                                 "也可以在命令行版里录入自己的题目。")
             return
 
@@ -964,19 +1011,35 @@ class QuizTab(ttk.Frame):
                 + (f"解析：{question['explanation']}\n" if question["explanation"] else "")
                 + "\n" + grading.describe(result)
             )
-            for child in self.judge_frame.winfo_children():
-                child.destroy()
-            tip = "采纳参考判分（%s）" % ("对" if result["correct"] else "错")
-            ttk.Button(self.judge_frame, text=tip, style="Primary.TButton",
-                       command=lambda: self.judge(bool(result["correct"]))).pack(side="left", pady=4)
-            ttk.Button(self.judge_frame, text="改判：对", style="Ghost.TButton",
-                       command=lambda: self.judge(True)).pack(side="left", padx=8, pady=4)
-            ttk.Button(self.judge_frame, text="改判：错", style="Ghost.TButton",
-                       command=lambda: self.judge(False)).pack(side="left", pady=4)
+            self._judge_buttons(bool(result["correct"]))
+            return
+
+        if question["qtype"] == "计算":
+            self.mode = "judging"
+            self.submit_btn.configure(state="disabled")
+            result = mathcheck.compare(question["answer"], typed)
+            self._set_feedback(
+                f"参考答案：{question['answer']}\n"
+                + (f"解析：{question['explanation']}\n" if question["explanation"] else "")
+                + "\n" + mathcheck.describe(result)
+            )
+            self._judge_buttons(bool(result["ok"]))
             return
 
         ok = normalize_answer(typed) == normalize_answer(question["answer"])
         self._finish(ok)
+
+    def _judge_buttons(self, accept):
+        """简答和计算题都需要人来拍板，按钮长得一样，抽出来一份。"""
+        for child in self.judge_frame.winfo_children():
+            child.destroy()
+        tip = "采纳参考判分（%s）" % ("对" if accept else "错")
+        ttk.Button(self.judge_frame, text=tip, style="Primary.TButton",
+                   command=lambda: self.judge(accept)).pack(side="left", pady=4)
+        ttk.Button(self.judge_frame, text="改判：对", style="Ghost.TButton",
+                   command=lambda: self.judge(True)).pack(side="left", padx=8, pady=4)
+        ttk.Button(self.judge_frame, text="改判：错", style="Ghost.TButton",
+                   command=lambda: self.judge(False)).pack(side="left", pady=4)
 
     def judge(self, ok):
         if self.mode != "judging":
@@ -1255,3 +1318,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+

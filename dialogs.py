@@ -265,7 +265,7 @@ class EditPointDialog(tk.Toplevel):
 class AddExerciseDialog(tk.Toplevel):
     """补录一道题。填空 / 选择 / 简答 / 判断都在这里录。"""
 
-    TYPES = ["简答", "填空", "选择", "判断"]
+    TYPES = ["简答", "填空", "选择", "判断", "计算"]
 
     def __init__(self, master, app):
         super().__init__(master)
