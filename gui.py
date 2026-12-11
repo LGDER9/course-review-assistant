@@ -23,6 +23,7 @@ import grading
 import linker
 import outline
 import paper
+import questions
 import search
 from console import normalize_answer
 from dialogs import (
@@ -150,7 +151,7 @@ class App(tk.Tk):
         if isinstance(focused, (tk.Entry, ttk.Entry, tk.Text)):
             return                        # 正在输入框里打字，不要抢按键
         if which == "space":
-            self.tab_review.reveal()
+            self.tab_review.on_space()
         else:
             self.tab_review.grade(which)
 
@@ -163,6 +164,7 @@ class ReviewTab(ttk.Frame):
         self.queue = []
         self.index = 0
         self._book_id = None
+        self.staying = False        # True 表示这张已经记过分、停在答案上等翻页
 
         head = tk.Frame(self)
         head.pack(fill="x", padx=14, pady=(12, 4))
@@ -179,6 +181,10 @@ class ReviewTab(ttk.Frame):
         self.meta_label = tk.Label(card, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
         self.meta_label.pack(fill="x", padx=18, pady=(14, 2))
 
+        # 问句下面那行小字：题型，比如「定义题」「列举题」
+        self.tag_label = tk.Label(card, text="", fg=BLUE, bg=CARD, font=FONT_SMALL, anchor="w")
+        self.tag_label.pack(fill="x", padx=18)
+
         self.prompt_label = tk.Label(card, text="", font=FONT_BIG, bg=CARD,
                                      wraplength=820, justify="left", anchor="w")
         self.prompt_label.pack(fill="x", padx=18, pady=(6, 10))
@@ -192,8 +198,12 @@ class ReviewTab(ttk.Frame):
         buttons = tk.Frame(card, bg=CARD)
         buttons.pack(fill="x", padx=18, pady=14)
 
-        self.reveal_btn = ttk.Button(buttons, text="显示答案（空格）", command=self.reveal)
+        self.reveal_btn = ttk.Button(buttons, text="显示答案（空格）", command=self.on_space)
         self.reveal_btn.pack(side="left")
+
+        # 想不起来：直接展开答案，并且当场记成「忘了」，不用再点一次
+        self.forgot_btn = ttk.Button(buttons, text="想不起来", command=self.cant_recall)
+        self.forgot_btn.pack(side="left", padx=(8, 0))
 
         self.grade_buttons = []
         self.grade_colors = [RED, ORANGE, GREEN]
@@ -252,14 +262,27 @@ class ReviewTab(ttk.Frame):
     def _empty(self, message):
         self.queue = []
         self.index = 0
+        self.staying = False
         self.note_label.configure(text="")
         self.meta_label.configure(text="")
+        self.tag_label.configure(text="")
         self.prompt_label.configure(text=message)
+        self._set_reveal_button("显示答案（空格）")
         set_text(self.answer, "")
         self.reveal_btn.configure(state="disabled")
+        self.forgot_btn.configure(state="disabled")
         self._enable_grades(False)
 
+    def _set_reveal_button(self, text):
+        self.reveal_btn.configure(text=text)
+
+    def _card_of(self, kp):
+        """卡片正面：优先用库里存过的问句，没有就按正文现算。"""
+        stored = (kp["question"] if "question" in kp.keys() else "") or ""
+        return stored or questions.question_of(kp["content"])
+
     def _show(self):
+        self.staying = False
         if not self.queue:
             self._empty("今天没有要复习的了。\n可以去「习题练习」做几道题，错的会自动回流到明天。")
             return
@@ -273,37 +296,85 @@ class ReviewTab(ttk.Frame):
             text=f"第 {self.index + 1} / {len(self.queue)} 张　　"
                  f"{kp['chapter'] or '未分章'}　·　{page_text(kp)}"
         )
-        self.prompt_label.configure(text="提示：" + guess_title(kp["content"]))
-        set_text(self.answer, "（先在脑子里过一遍，再点「显示答案」对照）")
+        self.tag_label.configure(text=f"{questions.tag_of(kp['content'])}题　·　空格看答案，1 / 2 / 3 打分")
+        self.prompt_label.configure(text=self._card_of(kp))
+        set_text(self.answer, "（答案在这里，点「显示答案」展开原文）")
+        # 还没看答案，记不得就先别打分
+        self._set_reveal_button("显示答案（空格）")
         self.reveal_btn.configure(state="normal")
+        self.forgot_btn.configure(state="normal")
         self._enable_grades(False)
 
-    def reveal(self):
-        if not self.queue or self.index >= len(self.queue):
-            return
-        kp = self.queue[self.index]
+    def _fill_answer(self, kp):
         set_text(self.answer, kp["content"] + "\n\n—— " + page_text(kp))
+
+    def reveal(self):
+        kp = self.current()
+        if kp is None:
+            return
+        self._fill_answer(kp)
         self.reveal_btn.configure(state="disabled")
         self._enable_grades(True)
+        self.forgot_btn.configure(state="disabled")
 
-    def grade(self, value):
-        if not self.queue or self.index >= len(self.queue):
+    def on_space(self):
+        """空格：没看答案就看答案，看了答案（停留在某张上）就翻下一条。"""
+        if self.staying:
+            self.advance()
+        else:
+            self.reveal()
+
+    def cant_recall(self):
+        """想不起来：展开答案，并且当场记成「忘了」，这张会明天再来一次。"""
+        kp = self.current()
+        if kp is None:
             return
-        kp = self.queue[self.index]
+        self._fill_answer(kp)
+        self.grade(1, stay=True)
+
+    def current(self):
+        if self.queue and self.index < len(self.queue):
+            return self.queue[self.index]
+        return None
+
+    def advance(self):
+        self.staying = False
+        self._show()
+
+    def grade(self, value, stay=False):
+        kp = self.current()
+        if kp is None:
+            return
         result = db.apply_review(kp["id"], value)
         self.index += 1
         self._update_stat()
-        self._show()
+
+        from srs import describe
+        label = {1: "忘了", 2: "模糊", 3: "记得"}.get(value, "")
+        note = f"刚标记为「{label}」"
         if result:
             interval, _ease, _due = result
-            from srs import describe
-            label = {1: "忘了", 2: "模糊", 3: "记得"}.get(value, "")
-            self.note_label.configure(
-                text=f"刚标记为「{label}」，「{guess_title(kp['content'])}」下次复习：{describe(interval)}"
-            )
+            note += f"，「{questions.topic_of(kp['content'])}」下次复习：{describe(interval)}"
+
+        if stay:
+            # 停在答案上，让人对着原文看完再翻页
+            self.staying = True
+            self._fill_answer(kp)
+            self._set_reveal_button("下一条 ▶（空格）")
+            self.reveal_btn.configure(state="normal")
+            self.forgot_btn.configure(state="disabled")
+            self._enable_grades(False)
+            self.note_label.configure(text=note + "　看完点「下一条」")
+            return
+
+        self._show()
+        self.note_label.configure(text=note)
 
     def skip(self):
         if not self.queue:
+            return
+        if self.staying:          # 已经记过分了，这里只是翻页
+            self.advance()
             return
         self.index += 1
         self._show()

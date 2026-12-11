@@ -19,6 +19,7 @@ from pathlib import Path
 
 import db
 import outline
+import questions
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 
@@ -120,7 +121,8 @@ def anki_text(textbook_id, chapter=None):
 
     lines = ["#separator:tab", "#html:true", "#deck:课程复习"]
     for row in rows:
-        front = outline.hint_of(row["content"])
+        # 正面是问句，导到 Anki 手机上也是"问我一下"，不是一个孤零零的词
+        front = questions.question_of(row["content"])
         back = one_line(row["content"])
         if row["page_no"]:
             back += f"<br><i>第 {row['page_no']} 页</i>"

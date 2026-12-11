@@ -21,6 +21,7 @@ import grading
 import linker
 import outline
 import paper
+import questions
 import search
 import srs
 from app_state import get_current_book, require_book, switch_book
@@ -85,8 +86,9 @@ def start_review(book, size):
         mark = "★重点" if kp["is_key"] else ""
         print(f"第 {index}/{len(points)} 条　[{kp['chapter'] or '未分章'}]　{mark}")
         print(f"来源：{page_text(kp)}")
-        print(f"\n提示：{guess_title(kp['content'])}")
-        print("　（先在心里过一遍，回车看原文）")
+        question = kp["question"] or questions.question_of(kp["content"])
+        print(f"\n问题：{question}")
+        print(f"　〔{questions.tag_of(kp['content'])}题〕先在心里过一遍，回车看原文")
 
         action = ask("")
         if action is None or action.lower() == "q":

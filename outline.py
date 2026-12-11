@@ -8,9 +8,8 @@ outline.py —— 复习提纲
 命令行版和图形版都调这里，保证两边导出的文件一模一样。
 """
 
-import re
-
 import db
+import questions
 import search
 
 
@@ -65,20 +64,9 @@ def chapter_points(book_id, chapter):
 
 def hint_of(content):
     """
-    从正文里猜一个提示词，当卡片的正面。
-    大多数知识点是「术语 + 是/指/：+ 解释」的结构，取术语那一截当提示刚好，
-    既能提示考的是哪个概念，又不至于把答案抖出来。猜不出来就截前 14 个字。
-    命令行、图形界面、Anki 导出都调这一个，免得三处逻辑各自跑偏。
+    一个知识点的短名词（「顺序表」「栈」）。
+    以前这里自己截句子，现在统一交给 questions 的术语抽取，
+    免得卡片正面、导出文件、命令行三处各截各的。
+    要卡片正面的问句请用 questions.question_of。
     """
-    text = (content or "").strip()
-    # 注意不要用「指」当分隔符，"指针" 会把词切断；单个字的术语（如「栈」）反而是最好的提示
-    match = re.match(r"^(.{1,16}?)(是|：|:|，|,|。|通过|利用|采用)", text)
-    if match and match.group(1).strip():
-        hint = match.group(1).strip()
-        # 「栈的典型应用有：」这种，切完会留个「有」字，读着别扭，去掉
-        for tail in ("有", "为", "包括", "如下", "即", "则", "是指"):
-            if len(hint) > len(tail) + 1 and hint.endswith(tail):
-                hint = hint[:-len(tail)]
-                break
-        return hint
-    return text[:14]
+    return questions.topic_of(content)

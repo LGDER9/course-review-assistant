@@ -120,6 +120,7 @@ MIGRATIONS = [
     ("reps", "INTEGER DEFAULT 0"),
     ("due_date", "TEXT DEFAULT ''"),
     ("last_review", "TEXT DEFAULT ''"),
+    ("question", "TEXT DEFAULT ''"),        # 卡片正面：规则生成或 AI 生成，空着就当场算
 ]
 
 
@@ -290,6 +291,23 @@ def delete_knowledge(kp_id):
         return cur.rowcount > 0
 
 
+def set_question(kp_id, question):
+    """
+    把卡片正面的问句写进 question 列。目前由规则生成，将来接了 AI 也写这里；
+    复习时优先用这一列，空着就当场按规则算，所以不写也能用。
+    """
+    with get_conn() as conn:
+        conn.execute("UPDATE knowledge_point SET question = ? WHERE id = ?",
+                     ((question or "").strip(), kp_id))
+
+
+def clear_question(textbook_id):
+    """清空某本书的问句缓存，下次复习重新按当前规则生成。"""
+    with get_conn() as conn:
+        conn.execute("UPDATE knowledge_point SET question = '' WHERE textbook_id = ?",
+                     (textbook_id,))
+
+
 def update_knowledge(kp_id, chapter=None, content=None, is_key=None):
     """
     改一条知识点的归属章节或正文。只改传进来的字段，没传的保持原样。
@@ -302,6 +320,7 @@ def update_knowledge(kp_id, chapter=None, content=None, is_key=None):
     if content is not None:
         sets.append("content = ?")
         values.append(content.strip())
+        sets.append("question = ''")        # 正文改了，之前生成的问句就作废，下次重算
     if is_key is not None:
         sets.append("is_key = ?")
         values.append(int(is_key))
