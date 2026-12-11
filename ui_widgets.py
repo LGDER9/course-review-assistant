@@ -108,6 +108,17 @@ def apply_theme(root):
               selectbackground=[("readonly", CARD)],
               selectforeground=[("readonly", INK)])
 
+    # 表格：行高比默认高一些，表头浅灰、选中行浅蓝
+    style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK,
+                    borderwidth=0, rowheight=30, font=FONT)
+    style.configure("Treeview.Heading", background=SOFT, foreground=MUTED,
+                    font=("Microsoft YaHei UI", 9, "bold"), relief="flat",
+                    borderwidth=0, padding=(6, 9))
+    style.map("Treeview",
+              background=[("selected", "#e3edfa")],
+              foreground=[("selected", BLUE)])
+    style.map("Treeview.Heading", background=[("active", SOFT)])
+
     # 进度条：细一点，别抢视线
     style.configure("Thin.Horizontal.TProgressbar", troughcolor="#dbe1e9", background=BLUE,
                     thickness=7, borderwidth=0, lightcolor=BLUE, darkcolor=BLUE)

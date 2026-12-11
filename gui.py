@@ -1081,20 +1081,46 @@ class FocusTab(ttk.Frame):
             return
         chapter = self.tree.item(selection[0], "values")[0]
         ranked = outline.chapter_points(self.app.book["id"], chapter)
+        box = self.detail
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+
         if not ranked:
-            set_text(self.detail, "这一章没有内容。")
+            box.insert("end", "这一章没有内容。")
+            box.configure(state="disabled")
             return
-        lines = [f"{chapter}　共 {len(ranked)} 条，按重点分排序", ""]
-        for index, (score, detail, kp) in enumerate(ranked, start=1):
-            mark = "★ " if kp["is_key"] else ""
-            page = f"　〔第 {kp['page_no']} 页〕" if kp["page_no"] else ""
-            lines.append(f"{index}. {mark}{kp['content']}{page}")
-            tail = f"　　重点分 {score}"
-            if detail:
-                tail += f"｜信号：{'、'.join(detail)}"
-            lines.append(tail)
-            lines.append("")
-        set_text(self.detail, "\n".join(lines))
+
+        # 用标签把「序号 / 正文 / 出处」分成三层，正文首行缩进对齐，不再是一坨
+        box.tag_configure("head", font=("Microsoft YaHei UI", 14, "bold"),
+                          foreground=INK, spacing3=4)
+        box.tag_configure("sub", font=FONT_SMALL, foreground=MUTED, spacing3=14)
+        box.tag_configure("num", font=("Microsoft YaHei UI", 11, "bold"), foreground=BLUE,
+                          spacing1=10, spacing3=2)
+        box.tag_configure("body", font=FONT, foreground=INK, lmargin2=44,
+                          spacing1=10, spacing3=3)
+        box.tag_configure("meta", font=FONT_SMALL, foreground=MUTED, lmargin1=44,
+                          lmargin2=44, spacing3=4)
+        box.configure(tabs=(44,))
+
+        key_count = sum(1 for _s, _d, kp in ranked if kp["is_key"])
+        box.insert("end", f"{chapter}\n", "head")
+        box.insert("end", f"共 {len(ranked)} 条　·　标了重点 {key_count} 条　·　按重点分从高到低\n", "sub")
+
+        for index, (score, signals, kp) in enumerate(ranked, start=1):
+            box.insert("end", f"{index:02d}", "num")
+            if kp["is_key"]:
+                box.insert("end", " ★", "num")
+            box.insert("end", "\t", "num")
+            box.insert("end", " ".join(kp["content"].split()) + "\n", "body")
+
+            facts = [f"重点分 {score}"]
+            if kp["page_no"]:
+                facts.append(f"第 {kp['page_no']} 页")
+            if signals:
+                facts.append("信号：" + "、".join(signals))
+            box.insert("end", "　|　".join(facts) + "\n", "meta")
+
+        box.configure(state="disabled")
 
     def export(self):
         book = self.app.book
