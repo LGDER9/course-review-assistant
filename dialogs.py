@@ -62,9 +62,11 @@ class PaperDialog(tk.Toplevel):
 
         buttons = tk.Frame(wrap, bg=BG)
         buttons.pack(fill="x", pady=(12, 0))
-        self.ok_btn = ttk.Button(buttons, text="生成", command=self._generate)
+        self.ok_btn = ttk.Button(buttons, text="生成", style="Primary.TButton",
+                                 command=self._generate)
         self.ok_btn.pack(side="right")
-        ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right", padx=8)
+        ttk.Button(buttons, text="取消", style="Ghost.TButton",
+                   command=self.destroy).pack(side="right", padx=8)
 
         values = ["全部章节"]
         if self.book:
@@ -177,8 +179,10 @@ class PaperWindow(tk.Toplevel):
 
         buttons = tk.Frame(self, bg=BG)
         buttons.pack(fill="x", padx=12, pady=(0, 10))
-        ttk.Button(buttons, text="保存为 Markdown…", command=self.save).pack(side="left")
-        ttk.Button(buttons, text="关闭", command=self.destroy).pack(side="right")
+        ttk.Button(buttons, text="保存为 Markdown…", style="Ghost.TButton",
+                   command=self.save).pack(side="left")
+        ttk.Button(buttons, text="关闭", style="Primary.TButton",
+                   command=self.destroy).pack(side="right")
         tk.Label(buttons, text=f"共 {data['total']} 题，满分 {data['full_score']} 分，"
                                f"建议 {minutes} 分钟", bg=BG, fg=MUTED,
                  font=FONT_SMALL).pack(side="left", padx=10)
@@ -239,8 +243,10 @@ class EditPointDialog(tk.Toplevel):
 
         buttons = tk.Frame(wrap, bg=BG)
         buttons.pack(fill="x", pady=(10, 0))
-        ttk.Button(buttons, text="保存", command=self.save).pack(side="right")
-        ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right", padx=8)
+        ttk.Button(buttons, text="保存", style="Primary.TButton",
+                   command=self.save).pack(side="right")
+        ttk.Button(buttons, text="取消", style="Ghost.TButton",
+                   command=self.destroy).pack(side="right", padx=8)
 
     def save(self):
         content = self.body.get("1.0", "end").strip()
@@ -311,8 +317,10 @@ class AddExerciseDialog(tk.Toplevel):
 
         buttons = tk.Frame(wrap, bg=BG)
         buttons.pack(fill="x", pady=(14, 0))
-        ttk.Button(buttons, text="保存", command=self.save).pack(side="right")
-        ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right", padx=8)
+        ttk.Button(buttons, text="保存", style="Primary.TButton",
+                   command=self.save).pack(side="right")
+        ttk.Button(buttons, text="取消", style="Ghost.TButton",
+                   command=self.destroy).pack(side="right", padx=8)
 
     def save(self):
         question = self.question.get("1.0", "end").strip()
@@ -372,8 +380,10 @@ class WrongBookWindow(tk.Toplevel):
 
         buttons = tk.Frame(self, bg=BG)
         buttons.pack(fill="x", padx=14, pady=(0, 12))
-        ttk.Button(buttons, text="重做这些题", command=self.redo).pack(side="left")
-        ttk.Button(buttons, text="关闭", command=self.destroy).pack(side="right")
+        ttk.Button(buttons, text="重做这些题", style="Primary.TButton",
+                   command=self.redo).pack(side="left")
+        ttk.Button(buttons, text="关闭", style="Ghost.TButton",
+                   command=self.destroy).pack(side="right")
 
         self.reload()
 

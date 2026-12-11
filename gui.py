@@ -33,8 +33,9 @@ from dialogs import (
 from flows import _save_points, page_text
 from main import guess_title
 from ui_widgets import (
-    BG, BLUE, CARD, FONT, FONT_BIG, FONT_SMALL, FONT_TITLE,
-    GREEN, MUTED, ORANGE, RED, SUPPORTED, hline, read_only_text, set_text,
+    BG, BLUE, BORDER, CARD, FONT, FONT_BIG, FONT_HUGE, FONT_SMALL, FONT_TITLE,
+    GREEN, INK, MUTED, ORANGE, RED, SUPPORTED, apply_theme, hline,
+    read_only_text, set_text,
 )
 
 
@@ -47,9 +48,10 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("课程复习助手 · 图形版")
-        self.geometry("1080x760")
-        self.minsize(940, 640)
+        self.geometry("1180x800")
+        self.minsize(980, 660)
         self.configure(bg=BG)
+        apply_theme(self)
         db.init_db()
 
         self.books = []
@@ -65,18 +67,20 @@ class App(tk.Tk):
         bar = tk.Frame(self, bg=BLUE)
         bar.pack(fill="x")
         tk.Label(bar, text="课程复习助手", bg=BLUE, fg="white",
-                 font=("Microsoft YaHei UI", 14, "bold")).pack(side="left", padx=18, pady=13)
+                 font=("Microsoft YaHei UI", 15, "bold")).pack(side="left", padx=24, pady=14)
+        tk.Label(bar, text="本地知识库 · 间隔重复 · 离线可用", bg=BLUE, fg="#bcd7f0",
+                 font=FONT_SMALL).pack(side="left", padx=(0, 10), pady=(6, 0))
 
         self.book_var = tk.StringVar()
         self.book_box = ttk.Combobox(bar, textvariable=self.book_var,
-                                     state="readonly", width=40, font=FONT)
-        self.book_box.pack(side="right", padx=(8, 18), pady=13)
+                                     state="readonly", width=38, font=FONT)
+        self.book_box.pack(side="right", padx=(8, 22), pady=14)
         self.book_box.bind("<<ComboboxSelected>>", self._on_book_change)
         tk.Label(bar, text="当前教材", bg=BLUE, fg="#d6e6f7", font=FONT).pack(side="right")
 
     def _build_body(self):
         self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True, padx=10, pady=9)
+        self.notebook.pack(fill="both", expand=True, padx=14, pady=(6, 10))
 
         self.tab_review = ReviewTab(self.notebook, self)
         self.tab_search = SearchTab(self.notebook, self)
@@ -166,62 +170,76 @@ class ReviewTab(ttk.Frame):
         self._book_id = None
         self.staying = False        # True 表示这张已经记过分、停在答案上等翻页
 
-        head = tk.Frame(self)
-        head.pack(fill="x", padx=14, pady=(12, 4))
-        self.stat_label = tk.Label(head, text="", font=FONT_TITLE, bg=BG, anchor="w")
+        head = tk.Frame(self, bg=BG)
+        head.pack(fill="x", padx=24, pady=(16, 2))
+        self.stat_label = tk.Label(head, text="", font=("Microsoft YaHei UI", 14, "bold"),
+                                   bg=BG, fg=INK, anchor="w")
         self.stat_label.pack(side="left")
 
-        ttk.Button(head, text="重新抽取", command=self.refresh).pack(side="right")
-        self.progress = ttk.Progressbar(head, length=220, mode="determinate")
-        self.progress.pack(side="right", padx=12)
+        ttk.Button(head, text="重新抽取", style="Ghost.TButton",
+                   command=self.refresh).pack(side="right")
+        self.progress = ttk.Progressbar(head, length=240, mode="determinate",
+                                        style="Thin.Horizontal.TProgressbar")
+        self.progress.pack(side="right", padx=(0, 8))
+        # 进度条空的时候只有一条灰槽，看不出是进度，所以右边补个数字
+        self.progress_text = tk.Label(head, text="", bg=BG, fg=MUTED, font=FONT_SMALL)
+        self.progress_text.pack(side="right")
 
-        card = tk.Frame(self, bg=CARD, highlightbackground="#dfe3e8", highlightthickness=1)
-        card.pack(fill="both", expand=True, padx=14, pady=(4, 14))
+        card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        card.pack(fill="both", expand=True, padx=24, pady=(10, 18))
 
-        self.meta_label = tk.Label(card, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
-        self.meta_label.pack(fill="x", padx=18, pady=(14, 2))
+        inner = tk.Frame(card, bg=CARD)
+        inner.pack(fill="both", expand=True, padx=28, pady=(22, 18))
 
-        # 问句下面那行小字：题型，比如「定义题」「列举题」
-        self.tag_label = tk.Label(card, text="", fg=BLUE, bg=CARD, font=FONT_SMALL, anchor="w")
-        self.tag_label.pack(fill="x", padx=18)
+        self.meta_label = tk.Label(inner, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
+        self.meta_label.pack(fill="x")
 
-        self.prompt_label = tk.Label(card, text="", font=FONT_BIG, bg=CARD,
-                                     wraplength=820, justify="left", anchor="w")
-        self.prompt_label.pack(fill="x", padx=18, pady=(6, 10))
+        # 题型标签：做成一个小色块，别和正文挤在一起
+        tag_row = tk.Frame(inner, bg=CARD)
+        tag_row.pack(fill="x", pady=(8, 0))
+        self.tag_label = tk.Label(tag_row, text="", fg=BLUE, bg="#eaf2fb", font=FONT_SMALL,
+                                  padx=9, pady=3, anchor="w")
+        self.tag_label.pack(side="left")
 
-        tk.Label(card, text="答案", fg=MUTED, bg=CARD, font=FONT_SMALL,
-                 anchor="w").pack(fill="x", padx=18)
-        self.answer = read_only_text(card, height=10, bg="#f7f9fb")
-        self.answer.configure(highlightthickness=1, highlightbackground="#e5e8ed")
-        self.answer.pack(fill="both", expand=True, padx=18, pady=(2, 8))
+        self.prompt_label = tk.Label(inner, text="", font=FONT_HUGE, bg=CARD, fg=INK,
+                                     wraplength=900, justify="left", anchor="w")
+        self.prompt_label.pack(fill="x", pady=(12, 16))
 
-        buttons = tk.Frame(card, bg=CARD)
-        buttons.pack(fill="x", padx=18, pady=14)
+        tk.Frame(inner, height=1, bg=BORDER).pack(fill="x", pady=(0, 14))
 
-        self.reveal_btn = ttk.Button(buttons, text="显示答案（空格）", command=self.on_space)
+        tk.Label(inner, text="答案", fg=MUTED, bg=CARD, font=FONT_SMALL,
+                 anchor="w").pack(fill="x", pady=(0, 4))
+        self.answer = read_only_text(inner, height=9, bg="#f7f9fb")
+        self.answer.configure(padx=14, pady=12, spacing1=2, spacing3=4)
+        self.answer.pack(fill="both", expand=True)
+
+        buttons = tk.Frame(inner, bg=CARD)
+        buttons.pack(fill="x", pady=(18, 0))
+
+        self.reveal_btn = ttk.Button(buttons, text="显示答案（空格）", style="Primary.TButton",
+                                     command=self.on_space)
         self.reveal_btn.pack(side="left")
 
         # 想不起来：直接展开答案，并且当场记成「忘了」，不用再点一次
-        self.forgot_btn = ttk.Button(buttons, text="想不起来", command=self.cant_recall)
-        self.forgot_btn.pack(side="left", padx=(8, 0))
+        self.forgot_btn = ttk.Button(buttons, text="想不起来", style="Ghost.TButton",
+                                     command=self.cant_recall)
+        self.forgot_btn.pack(side="left", padx=(10, 0))
 
         self.grade_buttons = []
-        self.grade_colors = [RED, ORANGE, GREEN]
-        for text, grade, color in (("忘了 1", 1, RED), ("模糊 2", 2, ORANGE), ("记得 3", 3, GREEN)):
-            button = tk.Button(
-                buttons, text=text, command=lambda g=grade: self.grade(g),
-                bg="#d8dce1", fg="white", activebackground=color, activeforeground="white",
-                relief="flat", font=FONT, width=9, state="disabled",
-                cursor="hand2", disabledforeground="#f4f5f7",
-            )
+        for text, grade, style_name in (("忘了 1", 1, "Grade1.TButton"),
+                                        ("模糊 2", 2, "Grade2.TButton"),
+                                        ("记得 3", 3, "Grade3.TButton")):
+            button = ttk.Button(buttons, text=text, style=style_name,
+                                command=lambda g=grade: self.grade(g))
             button.pack(side="left", padx=(10, 0))
+            button.state(["disabled"])
             self.grade_buttons.append(button)
 
-        self.skip_btn = ttk.Button(buttons, text="跳过这条", command=self.skip)
+        self.skip_btn = ttk.Button(buttons, text="跳过这条", style="Ghost.TButton", command=self.skip)
         self.skip_btn.pack(side="right")
 
-        self.note_label = tk.Label(card, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
-        self.note_label.pack(fill="x", padx=18, pady=(0, 12))
+        self.note_label = tk.Label(inner, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
+        self.note_label.pack(fill="x", pady=(12, 0))
 
     # ------------------------------------------------
     def refresh(self):
@@ -249,15 +267,18 @@ class ReviewTab(ttk.Frame):
             return
         due = db.count_due(book["id"])
         done = db.reviewed_today(book["id"])
-        self.stat_label.configure(text=f"今日待复习 {due} 条　已复习 {done} 条")
+        self.stat_label.configure(text=f"今日待复习 {due} 条　·　已复习 {done} 条")
         total = due + done
         self.progress.configure(maximum=max(1, total), value=done)
+        self.progress_text.configure(text=f"{done} / {total}")
 
     def _enable_grades(self, enabled):
         """三档反馈按钮：没看答案前是灰的，看过答案才点亮。"""
-        for button, color in zip(self.grade_buttons, self.grade_colors):
-            button.configure(state="normal" if enabled else "disabled",
-                             bg=color if enabled else "#d8dce1")
+        for button in self.grade_buttons:
+            if enabled:
+                button.state(["!disabled"])
+            else:
+                button.state(["disabled"])
 
     def _empty(self, message):
         self.queue = []
@@ -298,7 +319,7 @@ class ReviewTab(ttk.Frame):
         )
         self.tag_label.configure(text=f"{questions.tag_of(kp['content'])}题　·　空格看答案，1 / 2 / 3 打分")
         self.prompt_label.configure(text=self._card_of(kp))
-        set_text(self.answer, "（答案在这里，点「显示答案」展开原文）")
+        set_text(self.answer, "（先自己在心里或纸上答一遍，再按空格看原文）")
         # 还没看答案，记不得就先别打分
         self._set_reveal_button("显示答案（空格）")
         self.reveal_btn.configure(state="normal")
@@ -388,41 +409,49 @@ class SearchTab(ttk.Frame):
         self.results = []
         self._book_id = None
 
-        top = tk.Frame(self)
-        top.pack(fill="x", padx=14, pady=(12, 6))
-        tk.Label(top, text="关键词", font=FONT, bg=BG).pack(side="left")
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=24, pady=(16, 4))
+        tk.Label(top, text="关键词", font=FONT, bg=BG, fg=INK).pack(side="left")
         self.entry = ttk.Entry(top, font=FONT)
-        self.entry.pack(side="left", fill="x", expand=True, padx=8)
+        self.entry.pack(side="left", fill="x", expand=True, padx=(8, 10), ipady=2)
         self.entry.bind("<Return>", lambda e: self.do_search())
-        ttk.Button(top, text="搜索", command=self.do_search).pack(side="left")
+        ttk.Button(top, text="搜索", style="Primary.TButton",
+                   command=self.do_search).pack(side="left")
 
         tk.Label(self, text="也可以像课件原话那样搜，比如「循环队列」「时间复杂度」「稳定性」",
-                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(anchor="w", padx=16)
+                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(anchor="w", padx=26, pady=(0, 8))
 
-        body = tk.Frame(self)
-        body.pack(fill="both", expand=True, padx=14, pady=8)
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill="both", expand=True, padx=24, pady=(4, 18))
 
-        left = tk.Frame(body, width=320)
+        left = tk.Frame(body, width=330, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
         self.listbox = tk.Listbox(left, font=FONT, activestyle="none",
-                                  exportselection=False, relief="flat",
-                                  highlightthickness=1, highlightbackground="#dfe3e8")
-        self.listbox.pack(fill="both", expand=True)
+                                  exportselection=False, relief="flat", bd=0,
+                                  bg=CARD, fg=INK, selectbackground="#e3edfa",
+                                  selectforeground=INK, highlightthickness=0)
+        self.listbox.pack(fill="both", expand=True, padx=8, pady=8)
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
 
-        right = tk.Frame(body)
-        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
-        self.detail = read_only_text(right, height=14)
-        self.detail.pack(fill="both", expand=True)
+        right = tk.Frame(body, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
 
-        actions = tk.Frame(right)
-        actions.pack(fill="x", pady=(8, 0))
-        ttk.Button(actions, text="加入今日复习", command=self.add_to_review).pack(side="left")
-        ttk.Button(actions, text="编辑这条", command=self.edit_current).pack(side="left", padx=8)
-        ttk.Button(actions, text="标记/取消重点", command=self.toggle_key).pack(side="left")
-        ttk.Button(actions, text="删除这条", command=self.delete_current).pack(side="left", padx=8)
-        self.hint = tk.Label(actions, text="", fg=MUTED, bg=BG, font=FONT_SMALL)
+        self.detail = read_only_text(right, height=14, bg="#f7f9fb")
+        self.detail.configure(padx=14, pady=12, spacing1=2, spacing3=4)
+        self.detail.pack(fill="both", expand=True, padx=14, pady=(14, 8))
+
+        actions = tk.Frame(right, bg=CARD)
+        actions.pack(fill="x", padx=14, pady=(0, 14))
+        ttk.Button(actions, text="加入今日复习", style="Primary.TButton",
+                   command=self.add_to_review).pack(side="left")
+        ttk.Button(actions, text="编辑这条", style="Ghost.TButton",
+                   command=self.edit_current).pack(side="left", padx=8)
+        ttk.Button(actions, text="标记/取消重点", style="Ghost.TButton",
+                   command=self.toggle_key).pack(side="left")
+        ttk.Button(actions, text="删除这条", style="Ghost.TButton",
+                   command=self.delete_current).pack(side="left", padx=8)
+        self.hint = tk.Label(actions, text="", fg=MUTED, bg=CARD, font=FONT_SMALL)
         self.hint.pack(side="left", padx=8)
 
     def refresh(self):
@@ -433,7 +462,9 @@ class SearchTab(ttk.Frame):
             return
         self._book_id = current
         self.listbox.delete(0, "end")
-        set_text(self.detail, "")
+        set_text(self.detail, "左边会列出命中的知识点，右边是原文和出处。\n\n"
+                              "在上面的框里输关键词（比如「顺序表」「时间复杂度」），回车就能搜；"
+                              "搜到的内容可以一键加入今日复习。")
         self.results = []
         self.hint.configure(text="")
 
@@ -534,27 +565,42 @@ class ImportTab(ttk.Frame):
         self.app = app
 
         tk.Label(self, text="把老师的课件导进来，程序会按章节切成一条条知识点。",
-                 font=FONT_TITLE, bg=BG).pack(anchor="w", padx=16, pady=(14, 2))
+                 font=("Microsoft YaHei UI", 14, "bold"), bg=BG, fg=INK).pack(anchor="w", padx=24, pady=(16, 2))
         tk.Label(self, text="支持 txt / md / pdf / pptx；扫描版 PDF 和旧版 .ppt 读不出文字。",
-                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(anchor="w", padx=16)
+                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(anchor="w", padx=26)
 
-        actions = tk.Frame(self)
-        actions.pack(fill="x", padx=14, pady=10)
-        ttk.Button(actions, text="选择文件…", command=self.pick_file).pack(side="left")
-        ttk.Button(actions, text="选择文件夹…", command=self.pick_folder).pack(side="left", padx=8)
-        ttk.Button(actions, text="新建教材…", command=self.new_book).pack(side="left")
-        ttk.Button(actions, text="清理重复条目", command=self.dedupe).pack(side="left", padx=8)
-        ttk.Button(actions, text="导入演示数据", command=self.load_demo).pack(side="right")
+        actions = tk.Frame(self, bg=BG)
+        actions.pack(fill="x", padx=24, pady=12)
+        ttk.Button(actions, text="选择文件…", style="Primary.TButton",
+                   command=self.pick_file).pack(side="left")
+        ttk.Button(actions, text="选择文件夹…", style="Ghost.TButton",
+                   command=self.pick_folder).pack(side="left", padx=8)
+        ttk.Button(actions, text="新建教材…", style="Ghost.TButton",
+                   command=self.new_book).pack(side="left")
+        ttk.Button(actions, text="清理重复条目", style="Ghost.TButton",
+                   command=self.dedupe).pack(side="left", padx=8)
+        ttk.Button(actions, text="导入演示数据", style="Ghost.TButton",
+                   command=self.load_demo).pack(side="right")
 
-        data_bar = tk.Frame(self)
-        data_bar.pack(fill="x", padx=14, pady=(0, 8))
+        data_bar = tk.Frame(self, bg=BG)
+        data_bar.pack(fill="x", padx=24, pady=(0, 10))
         tk.Label(data_bar, text="数据：", fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left")
-        ttk.Button(data_bar, text="导出备份…", command=self.backup).pack(side="left")
-        ttk.Button(data_bar, text="从备份恢复…", command=self.restore).pack(side="left", padx=8)
-        ttk.Button(data_bar, text="导出 Anki 卡片…", command=self.export_anki).pack(side="left")
+        ttk.Button(data_bar, text="导出备份…", style="Ghost.TButton",
+                   command=self.backup).pack(side="left", padx=4)
+        ttk.Button(data_bar, text="从备份恢复…", style="Ghost.TButton",
+                   command=self.restore).pack(side="left", padx=4)
+        ttk.Button(data_bar, text="导出 Anki 卡片…", style="Ghost.TButton",
+                   command=self.export_anki).pack(side="left", padx=4)
 
-        self.log = read_only_text(self, height=15)
-        self.log.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        log_card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        log_card.pack(fill="both", expand=True, padx=24, pady=(0, 18))
+        self.log = read_only_text(log_card, height=15, bg="#f7f9fb")
+        self.log.configure(padx=14, pady=12)
+        self.log.pack(fill="both", expand=True, padx=14, pady=14)
+        self._log_started = False
+        set_text(self.log, "导入日志会显示在这里：读了哪几页、切出几条知识点、"
+                           "哪一页没读到文字。\n\n"
+                           "先点「选择文件…」或「导入演示数据」试试。")
 
     def refresh(self):
         if not self.app.book and not self.app.books:
@@ -563,6 +609,9 @@ class ImportTab(ttk.Frame):
 
     def _log(self, message):
         self.log.configure(state="normal")
+        if not self._log_started:
+            self.log.delete("1.0", "end")     # 第一行日志进来时，把占位说明清掉
+            self._log_started = True
         self.log.insert("end", message + "\n")
         self.log.see("end")
         self.log.configure(state="disabled")
@@ -724,55 +773,64 @@ class QuizTab(ttk.Frame):
         self.current = None
         self.mode = "idle"        # idle / answering / judging / done
 
-        top = tk.Frame(self)
-        top.pack(fill="x", padx=14, pady=(12, 4))
-        tk.Label(top, text="章节", font=FONT, bg=BG).pack(side="left")
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=24, pady=(16, 4))
+        tk.Label(top, text="章节", font=FONT, bg=BG, fg=INK).pack(side="left")
         self.chapter_box = ttk.Combobox(top, state="readonly", width=18, font=FONT)
-        self.chapter_box.pack(side="left", padx=6)
-        tk.Label(top, text="题数", font=FONT, bg=BG).pack(side="left", padx=(10, 0))
+        self.chapter_box.pack(side="left", padx=8)
+        tk.Label(top, text="题数", font=FONT, bg=BG, fg=INK).pack(side="left", padx=(10, 0))
         self.size_box = ttk.Spinbox(top, from_=1, to=50, width=4, font=FONT)
         self.size_box.set(str(config.QUIZ_SIZE))
-        self.size_box.pack(side="left", padx=6)
-        ttk.Button(top, text="开始自测", command=self.start).pack(side="left", padx=8)
-        ttk.Button(top, text="出模拟卷…", command=self.open_paper).pack(side="left")
+        self.size_box.pack(side="left", padx=8)
+        ttk.Button(top, text="开始自测", style="Primary.TButton",
+                   command=self.start).pack(side="left", padx=4)
+        ttk.Button(top, text="出模拟卷…", style="Ghost.TButton",
+                   command=self.open_paper).pack(side="left")
         self.progress_label = tk.Label(top, text="", fg=MUTED, bg=BG, font=FONT)
         self.progress_label.pack(side="right")
 
-        tools = tk.Frame(self)
-        tools.pack(fill="x", padx=14, pady=(0, 2))
-        ttk.Button(tools, text="录入习题…", command=self.add_exercise).pack(side="left")
-        ttk.Button(tools, text="错题本…", command=self.open_wrong_book).pack(side="left", padx=8)
+        tools = tk.Frame(self, bg=BG)
+        tools.pack(fill="x", padx=24, pady=(0, 4))
+        ttk.Button(tools, text="录入习题…", style="Ghost.TButton",
+                   command=self.add_exercise).pack(side="left")
+        ttk.Button(tools, text="错题本…", style="Ghost.TButton",
+                   command=self.open_wrong_book).pack(side="left", padx=8)
         tk.Label(tools, text="题库不够时在这里补录；做错的题会进错题本。",
                  fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=6)
 
-        card = tk.Frame(self, bg=CARD, highlightbackground="#dfe3e8", highlightthickness=1)
-        card.pack(fill="both", expand=True, padx=14, pady=8)
+        card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        card.pack(fill="both", expand=True, padx=24, pady=(8, 18))
 
         self.question_label = tk.Label(card, text="选好章节和题数，点「开始自测」。",
-                                       font=("Microsoft YaHei UI", 13), bg=CARD,
-                                       wraplength=880, justify="left", anchor="w")
-        self.question_label.pack(fill="x", padx=18, pady=(16, 8))
+                                       font=("Microsoft YaHei UI", 15), bg=CARD, fg=INK,
+                                       wraplength=900, justify="left", anchor="w")
+        self.question_label.pack(fill="x", padx=26, pady=(22, 10))
 
         self.options_frame = tk.Frame(card, bg=CARD)
-        self.options_frame.pack(fill="x", padx=18)
+        self.options_frame.pack(fill="x", padx=26)
 
         answer_row = tk.Frame(card, bg=CARD)
-        answer_row.pack(fill="x", padx=18, pady=(4, 8))
-        tk.Label(answer_row, text="你的答案", font=FONT, bg=CARD).pack(side="left")
+        answer_row.pack(fill="x", padx=26, pady=(6, 10))
+        tk.Label(answer_row, text="你的答案", font=FONT, bg=CARD, fg=INK).pack(side="left")
         self.answer_entry = ttk.Entry(answer_row, font=FONT)
-        self.answer_entry.pack(side="left", fill="x", expand=True, padx=8)
+        self.answer_entry.pack(side="left", fill="x", expand=True, padx=(8, 10), ipady=2)
         self.answer_entry.bind("<Return>", lambda e: self.submit())
-        self.submit_btn = ttk.Button(answer_row, text="提交", command=self.submit)
+        self.submit_btn = ttk.Button(answer_row, text="提交", style="Primary.TButton",
+                                     command=self.submit)
         self.submit_btn.pack(side="left")
 
         self.judge_frame = tk.Frame(card, bg=CARD)
-        self.judge_frame.pack(fill="x", padx=18)
+        self.judge_frame.pack(fill="x", padx=26)
+
+        tk.Frame(card, height=1, bg=BORDER).pack(fill="x", padx=26, pady=(6, 12))
 
         tk.Label(card, text="批改", fg=MUTED, bg=CARD, font=FONT_SMALL,
-                 anchor="w").pack(fill="x", padx=18)
-        self.feedback = read_only_text(card, height=9, bg="#f7f9fb")
-        self.feedback.configure(highlightthickness=1, highlightbackground="#e5e8ed")
-        self.feedback.pack(fill="both", expand=True, padx=18, pady=(2, 16))
+                 anchor="w").pack(fill="x", padx=26)
+        self.feedback = read_only_text(card, height=11, bg="#f7f9fb")
+        self.feedback.configure(padx=14, pady=12, spacing1=2, spacing3=4)
+        self.feedback.pack(fill="both", expand=True, padx=26, pady=(4, 20))
+        self._set_feedback("开始自测后，这里会显示批改：命中了哪几个要点、"
+                           "漏了哪几个词、这一题得几分。")
 
     def refresh(self):
         book = self.app.book
@@ -889,7 +947,7 @@ class QuizTab(ttk.Frame):
                     tk.Label(self.options_frame, text=line.strip(), font=FONT,
                              bg=CARD, anchor="w").pack(fill="x")
 
-        self._set_feedback("")
+        self._set_feedback("写完答案点「提交」，这里会显示批改：命中了哪些要点、漏了什么、得几分。")
 
     def submit(self):
         if self.mode not in ("answering",) or not self.current:
@@ -909,11 +967,11 @@ class QuizTab(ttk.Frame):
             for child in self.judge_frame.winfo_children():
                 child.destroy()
             tip = "采纳参考判分（%s）" % ("对" if result["correct"] else "错")
-            ttk.Button(self.judge_frame, text=tip,
+            ttk.Button(self.judge_frame, text=tip, style="Primary.TButton",
                        command=lambda: self.judge(bool(result["correct"]))).pack(side="left", pady=4)
-            ttk.Button(self.judge_frame, text="改判：对",
+            ttk.Button(self.judge_frame, text="改判：对", style="Ghost.TButton",
                        command=lambda: self.judge(True)).pack(side="left", padx=8, pady=4)
-            ttk.Button(self.judge_frame, text="改判：错",
+            ttk.Button(self.judge_frame, text="改判：错", style="Ghost.TButton",
                        command=lambda: self.judge(False)).pack(side="left", pady=4)
             return
 
@@ -947,7 +1005,8 @@ class QuizTab(ttk.Frame):
         self.submit_btn.configure(state="disabled")
         for child in self.judge_frame.winfo_children():
             child.destroy()
-        ttk.Button(self.judge_frame, text="下一题", command=self._next).pack(side="left", pady=4)
+        ttk.Button(self.judge_frame, text="下一题", style="Primary.TButton",
+                   command=self._next).pack(side="left", pady=4)
 
     def _next(self):
         self.position += 1
@@ -966,16 +1025,17 @@ class FocusTab(ttk.Frame):
         self.app = app
         self.rows = []
 
-        top = tk.Frame(self)
-        top.pack(fill="x", padx=14, pady=(12, 4))
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=24, pady=(16, 6))
         tk.Label(top, text="左边选一章，右边按重点分排好；也可以直接导出整份提纲。",
-                 font=FONT, bg=BG).pack(side="left")
-        ttk.Button(top, text="导出提纲…", command=self.export).pack(side="right")
+                 font=FONT, bg=BG, fg=INK).pack(side="left")
+        ttk.Button(top, text="导出提纲…", style="Primary.TButton",
+                   command=self.export).pack(side="right")
 
-        body = tk.Frame(self)
-        body.pack(fill="both", expand=True, padx=14, pady=8)
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill="both", expand=True, padx=24, pady=(4, 18))
 
-        left = tk.Frame(body, width=520)
+        left = tk.Frame(body, width=520, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
         columns = ("chapter", "total", "key", "chars")
@@ -988,14 +1048,15 @@ class FocusTab(ttk.Frame):
         ):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="center" if key != "chapter" else "w")
-        self.tree.pack(fill="both", expand=True)
+        self.tree.pack(fill="both", expand=True, padx=8, pady=8)
         self.tree.bind("<<TreeviewSelect>>", self._show)
 
-        right = tk.Frame(body)
-        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        right = tk.Frame(body, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
         # 中文长句没有空格，按词换行会把整段挤到下一行，这里按字换行
-        self.detail = read_only_text(right, height=14, wrap="char")
-        self.detail.pack(fill="both", expand=True)
+        self.detail = read_only_text(right, height=14, wrap="char", bg="#f7f9fb")
+        self.detail.configure(padx=14, pady=12, spacing1=2, spacing3=4)
+        self.detail.pack(fill="both", expand=True, padx=14, pady=14)
 
     def refresh(self):
         book = self.app.book
@@ -1065,17 +1126,21 @@ class StatsTab(ttk.Frame):
         super().__init__(master)
         self.app = app
 
-        head = tk.Frame(self)
-        head.pack(fill="x", padx=14, pady=(14, 6))
-        self.summary = tk.Label(head, text="", font=FONT_TITLE, bg=BG, anchor="w", justify="left")
+        head = tk.Frame(self, bg=BG)
+        head.pack(fill="x", padx=24, pady=(16, 4))
+        self.summary = tk.Label(head, text="", font=("Microsoft YaHei UI", 14, "bold"),
+                                bg=BG, fg=INK, anchor="w", justify="left")
         self.summary.pack(side="left")
 
         self.load_label = tk.Label(self, text="", fg=MUTED, bg=BG, font=FONT_SMALL,
                                    anchor="w", justify="left")
-        self.load_label.pack(fill="x", padx=16)
+        self.load_label.pack(fill="x", padx=26)
+
+        table_card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        table_card.pack(fill="both", expand=True, padx=24, pady=(10, 18))
 
         columns = ("chapter", "total", "correct", "rate")
-        self.tree = ttk.Treeview(self, columns=columns, show="headings", height=12)
+        self.tree = ttk.Treeview(table_card, columns=columns, show="headings", height=12)
         for key, title, width in (
             ("chapter", "章节", 320),
             ("total", "做题数", 90),
@@ -1084,7 +1149,7 @@ class StatsTab(ttk.Frame):
         ):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="center" if key != "chapter" else "w")
-        self.tree.pack(fill="both", expand=True, padx=14, pady=10)
+        self.tree.pack(fill="both", expand=True, padx=14, pady=14)
 
     def refresh(self):
         book = self.app.book
