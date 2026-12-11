@@ -480,6 +480,46 @@ def wrong_book(textbook_id, limit=20):
         ).fetchall()
 
 
+def revert_review(kp_id, ease, interval_days, reps, due_date, last_review):
+    """
+    撤销上一次复习：把调度字段写回原值，并删掉刚记进 review 的那一行。
+
+    只用于「点错了档位」这种即时撤销，所以默认删的是这个知识点最后一条记录。
+    """
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE knowledge_point SET ease = ?, interval_days = ?, reps = ?,"
+            " due_date = ?, last_review = ? WHERE id = ?",
+            (ease, interval_days, reps, due_date, last_review, kp_id),
+        )
+        conn.execute(
+            "DELETE FROM review WHERE id = ("
+            "  SELECT id FROM review WHERE kp_id = ? ORDER BY id DESC LIMIT 1)",
+            (kp_id,),
+        )
+
+
+def review_counts(days=7, textbook_id=None):
+    """最近几天每天的复习条数，用来画趋势。返回 [(日期, 条数), …]，从早到晚。"""
+    from datetime import date, timedelta
+
+    end = date.today()
+    start = end - timedelta(days=days - 1)
+    sql = ("SELECT substr(r.created_at, 1, 10) AS day, COUNT(*) AS c"
+           " FROM review r JOIN knowledge_point k ON k.id = r.kp_id"
+           " WHERE substr(r.created_at, 1, 10) >= ?")
+    args = [start.isoformat()]
+    if textbook_id:
+        sql += " AND k.textbook_id = ?"
+        args.append(textbook_id)
+    sql += " GROUP BY day"
+    with get_conn() as conn:
+        rows = {row["day"]: row["c"] for row in conn.execute(sql, args)}
+    return [((start + timedelta(days=offset)).isoformat(),
+             rows.get((start + timedelta(days=offset)).isoformat(), 0))
+            for offset in range(days)]
+
+
 def total_attempts(textbook_id=None):
     """累计作答次数与答对数。传了 textbook_id 就只算这本书，避免几本书混在一起。"""
     sql = ("SELECT COUNT(*) AS total, SUM(a.is_correct) AS correct"

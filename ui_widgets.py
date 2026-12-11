@@ -125,6 +125,22 @@ def apply_theme(root):
     return style
 
 
+def scroll_pair(container, widget, bg=CARD):
+    """
+    给已经建好的 Text / Listbox / Treeview 配一条竖向滚动条。
+
+    必须先把容器建出来，再用这个容器当 widget 的父级，最后调这个函数：
+    widget 用 side="left" 打包，滚动条贴右边。原来滚轮能滚、但没有可见的条，
+    内容一多就不知道下面还有没有。
+    """
+    bar = tk.Scrollbar(container, orient="vertical", command=widget.yview,
+                       width=13, bd=0, relief="flat", highlightthickness=0,
+                       troughcolor=bg, bg="#d9dee6", activebackground="#c3cad4")
+    widget.configure(yscrollcommand=bar.set)
+    bar.pack(side="right", fill="y")
+    return bar
+
+
 def read_only_text(parent, height=8, bg=CARD, wrap="word", **kw):
     """只读文本框：平时不能编辑，需要写入时临时打开。"""
     widget = tk.Text(

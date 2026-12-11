@@ -36,8 +36,8 @@ from flows import _save_points, page_text
 from main import guess_title
 from ui_widgets import (
     BG, BLUE, BORDER, CARD, FONT, FONT_BIG, FONT_HUGE, FONT_SMALL, FONT_TITLE,
-    GREEN, INK, MUTED, ORANGE, RED, SUPPORTED, apply_theme, hline,
-    read_only_text, set_text,
+    GREEN, INK, MUTED, ORANGE, RED, SOFT, SUPPORTED, apply_theme, hline,
+    read_only_text, scroll_pair, set_text,
 )
 
 
@@ -171,6 +171,7 @@ class ReviewTab(ttk.Frame):
         self.index = 0
         self._book_id = None
         self.staying = False        # True 表示这张已经记过分、停在答案上等翻页
+        self.last_undo = None       # 上一次打分的旧调度，用于「撤销上一次」
 
         head = tk.Frame(self, bg=BG)
         head.pack(fill="x", padx=24, pady=(16, 2))
@@ -180,6 +181,10 @@ class ReviewTab(ttk.Frame):
 
         ttk.Button(head, text="重新抽取", style="Ghost.TButton",
                    command=self.refresh).pack(side="right")
+        self.undo_btn = ttk.Button(head, text="撤销上一次", style="Ghost.TButton",
+                                   command=self.undo)
+        self.undo_btn.pack(side="right", padx=(0, 8))
+        self.undo_btn.state(["disabled"])
         self.progress = ttk.Progressbar(head, length=240, mode="determinate",
                                         style="Thin.Horizontal.TProgressbar")
         self.progress.pack(side="right", padx=(0, 8))
@@ -211,9 +216,12 @@ class ReviewTab(ttk.Frame):
 
         tk.Label(inner, text="答案", fg=MUTED, bg=CARD, font=FONT_SMALL,
                  anchor="w").pack(fill="x", pady=(0, 4))
-        self.answer = read_only_text(inner, height=9, bg="#f7f9fb")
+        answer_wrap = tk.Frame(inner, bg=CARD)
+        answer_wrap.pack(fill="both", expand=True)
+        self.answer = read_only_text(answer_wrap, height=9, bg="#f7f9fb")
         self.answer.configure(padx=14, pady=12, spacing1=2, spacing3=4)
-        self.answer.pack(fill="both", expand=True)
+        self.answer.pack(side="left", fill="both", expand=True)
+        scroll_pair(answer_wrap, self.answer, bg="#f7f9fb")
 
         buttons = tk.Frame(inner, bg=CARD)
         buttons.pack(fill="x", pady=(18, 0))
@@ -254,6 +262,8 @@ class ReviewTab(ttk.Frame):
         # 切到别的页签再切回来时，不要把这一轮复习的进度重置掉
         same_book = self._book_id == book["id"]
         self._book_id = book["id"]
+        self.last_undo = None
+        self.undo_btn.state(["disabled"])
         self._update_stat()
         if same_book and self.queue and self.index < len(self.queue):
             return
@@ -368,6 +378,14 @@ class ReviewTab(ttk.Frame):
         kp = self.current()
         if kp is None:
             return
+        # 打分前先留一份旧调度，手滑点错档位还能退回去
+        self.last_undo = {
+            "kp_id": kp["id"], "ease": kp["ease"],
+            "interval_days": kp["interval_days"], "reps": kp["reps"],
+            "due_date": kp["due_date"], "last_review": kp["last_review"],
+            "index": self.index,
+        }
+        self.undo_btn.state(["!disabled"])
         result = db.apply_review(kp["id"], value)
         self.index += 1
         self._update_stat()
@@ -402,6 +420,22 @@ class ReviewTab(ttk.Frame):
         self.index += 1
         self._show()
 
+    def undo(self):
+        """把刚才那一档反馈退回去：间隔、ease、次数、到期日都还原。"""
+        snapshot = self.last_undo
+        if not snapshot:
+            return
+        db.revert_review(snapshot["kp_id"], snapshot["ease"],
+                         snapshot["interval_days"], snapshot["reps"],
+                         snapshot["due_date"], snapshot["last_review"])
+        self.last_undo = None
+        self.undo_btn.state(["disabled"])
+        self.index = snapshot["index"]
+        self.staying = False
+        self._update_stat()
+        self._show()
+        self.note_label.configure(text="已撤销上一条的评分，这张重新作答")
+
 
 # ================================================================ 知识点检索
 class SearchTab(ttk.Frame):
@@ -433,15 +467,19 @@ class SearchTab(ttk.Frame):
                                   exportselection=False, relief="flat", bd=0,
                                   bg=CARD, fg=INK, selectbackground="#e3edfa",
                                   selectforeground=INK, highlightthickness=0)
-        self.listbox.pack(fill="both", expand=True, padx=8, pady=8)
+        self.listbox.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scroll_pair(left, self.listbox, bg=CARD)
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
 
         right = tk.Frame(body, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         right.pack(side="left", fill="both", expand=True, padx=(12, 0))
 
-        self.detail = read_only_text(right, height=14, bg="#f7f9fb")
+        detail_wrap = tk.Frame(right, bg=CARD)
+        detail_wrap.pack(fill="both", expand=True, padx=14, pady=(14, 8))
+        self.detail = read_only_text(detail_wrap, height=14, bg="#f7f9fb")
         self.detail.configure(padx=14, pady=12, spacing1=2, spacing3=4)
-        self.detail.pack(fill="both", expand=True, padx=14, pady=(14, 8))
+        self.detail.pack(side="left", fill="both", expand=True)
+        scroll_pair(detail_wrap, self.detail, bg="#f7f9fb")
 
         actions = tk.Frame(right, bg=CARD)
         actions.pack(fill="x", padx=14, pady=(0, 14))
@@ -596,9 +634,12 @@ class ImportTab(ttk.Frame):
 
         log_card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         log_card.pack(fill="both", expand=True, padx=24, pady=(0, 18))
-        self.log = read_only_text(log_card, height=15, bg="#f7f9fb")
+        log_wrap = tk.Frame(log_card, bg=CARD)
+        log_wrap.pack(fill="both", expand=True, padx=14, pady=14)
+        self.log = read_only_text(log_wrap, height=15, bg="#f7f9fb")
         self.log.configure(padx=14, pady=12)
-        self.log.pack(fill="both", expand=True, padx=14, pady=14)
+        self.log.pack(side="left", fill="both", expand=True)
+        scroll_pair(log_wrap, self.log, bg="#f7f9fb")
         self._log_started = False
         set_text(self.log, "导入日志会显示在这里：读了哪几页、切出几条知识点、"
                            "哪一页没读到文字。\n\n"
@@ -832,9 +873,12 @@ class QuizTab(ttk.Frame):
 
         tk.Label(card, text="批改", fg=MUTED, bg=CARD, font=FONT_SMALL,
                  anchor="w").pack(fill="x", padx=26)
-        self.feedback = read_only_text(card, height=11, bg="#f7f9fb")
+        feedback_wrap = tk.Frame(card, bg=CARD)
+        feedback_wrap.pack(fill="both", expand=True, padx=26, pady=(4, 20))
+        self.feedback = read_only_text(feedback_wrap, height=11, bg="#f7f9fb")
         self.feedback.configure(padx=14, pady=12, spacing1=2, spacing3=4)
-        self.feedback.pack(fill="both", expand=True, padx=26, pady=(4, 20))
+        self.feedback.pack(side="left", fill="both", expand=True)
+        scroll_pair(feedback_wrap, self.feedback, bg="#f7f9fb")
         self._set_feedback("开始自测后，这里会显示批改：命中了哪几个要点、"
                            "漏了哪几个词、这一题得几分。")
 
@@ -1111,7 +1155,8 @@ class FocusTab(ttk.Frame):
         ):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="center" if key != "chapter" else "w")
-        self.tree.pack(fill="both", expand=True, padx=8, pady=8)
+        self.tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scroll_pair(left, self.tree, bg=CARD)
         self.tree.bind("<<TreeviewSelect>>", self._show)
 
         right = tk.Frame(body, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -1119,7 +1164,8 @@ class FocusTab(ttk.Frame):
         # 中文长句没有空格，按词换行会把整段挤到下一行，这里按字换行
         self.detail = read_only_text(right, height=14, wrap="char", bg="#f7f9fb")
         self.detail.configure(padx=14, pady=12, spacing1=2, spacing3=4)
-        self.detail.pack(fill="both", expand=True, padx=14, pady=14)
+        self.detail.pack(side="left", fill="both", expand=True, padx=(14, 0), pady=14)
+        scroll_pair(right, self.detail, bg="#f7f9fb")
 
     def refresh(self):
         book = self.app.book
@@ -1225,8 +1271,17 @@ class StatsTab(ttk.Frame):
                                    anchor="w", justify="left")
         self.load_label.pack(fill="x", padx=26)
 
+        # 近 7 天复习量：一条小柱状图，比只看「已复习 N 条」更有感觉
+        trend_card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        trend_card.pack(fill="x", padx=24, pady=(10, 0))
+        tk.Label(trend_card, text="近 7 天复习量", fg=MUTED, bg=CARD,
+                 font=FONT_SMALL).pack(anchor="w", padx=16, pady=(10, 0))
+        self.trend = tk.Canvas(trend_card, height=104, bg=CARD, highlightthickness=0)
+        self.trend.pack(fill="x", padx=10, pady=(2, 8))
+        self.trend.bind("<Configure>", lambda _e: self._draw_trend())
+
         table_card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
-        table_card.pack(fill="both", expand=True, padx=24, pady=(10, 18))
+        table_card.pack(fill="both", expand=True, padx=24, pady=(12, 18))
 
         columns = ("chapter", "total", "correct", "rate")
         self.tree = ttk.Treeview(table_card, columns=columns, show="headings", height=12)
@@ -1238,7 +1293,8 @@ class StatsTab(ttk.Frame):
         ):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="center" if key != "chapter" else "w")
-        self.tree.pack(fill="both", expand=True, padx=14, pady=14)
+        self.tree.pack(side="left", fill="both", expand=True, padx=(14, 0), pady=14)
+        scroll_pair(table_card, self.tree, bg=CARD)
 
     def refresh(self):
         book = self.app.book
@@ -1271,6 +1327,46 @@ class StatsTab(ttk.Frame):
             right = row["correct"] or 0
             percent = f"{right / total_q * 100:.0f}%" if total_q else "—"
             self.tree.insert("", "end", values=(row["chapter"] or "未分章", total_q, right, percent))
+
+        self._draw_trend()
+
+    def _draw_trend(self):
+        """用 Canvas 手画七根柱子，不引入任何画图库。"""
+        canvas = self.trend
+        canvas.delete("all")
+        book = self.app.book
+        width = max(canvas.winfo_width(), 400)
+        height = int(canvas.cget("height"))
+        if not book:
+            canvas.create_text(width / 2, height / 2, text="还没有教材",
+                               fill=MUTED, font=FONT_SMALL)
+            return
+
+        data = db.review_counts(7, book["id"])
+        top = 16
+        bottom = height - 22
+        peak = max([count for _day, count in data] + [1])
+        slot = width / len(data)
+        bar_width = min(38, slot * 0.44)
+
+        if not any(count for _day, count in data):
+            canvas.create_text(width / 2, height / 2,
+                               text="最近 7 天还没有复习记录，去「今日复习」刷几张卡片",
+                               fill=MUTED, font=FONT_SMALL)
+            return
+
+        for index, (day, count) in enumerate(data):
+            center = slot * (index + 0.5)
+            bar_height = 0 if not count else max(6, (bottom - top) * count / peak)
+            canvas.create_rectangle(center - bar_width / 2, bottom - bar_height,
+                                    center + bar_width / 2, bottom,
+                                    fill=BLUE if count else SOFT, outline="")
+            if count:
+                canvas.create_text(center, bottom - bar_height - 8, text=str(count),
+                                   fill=INK, font=("Microsoft YaHei UI", 9, "bold"))
+            canvas.create_text(center, bottom + 12, text=day[5:], fill=MUTED,
+                               font=("Microsoft YaHei UI", 8))
+        canvas.create_line(10, bottom + 1, width - 10, bottom + 1, fill=BORDER)
 
 
 # ================================================================ 入口

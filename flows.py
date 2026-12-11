@@ -19,6 +19,7 @@ import export
 import file_parser
 import grading
 import linker
+import bulk_import
 import mathcheck
 import outline
 import paper
@@ -793,6 +794,7 @@ def menu_quiz():
         print("  5. 用 AI 依据某段原文出题（可选）")
         print("  6. 生成一套模拟卷")
         print("  7. 删除习题")
+        print("  8. 从表格批量导入题库")
         print("  0. 返回主菜单")
 
         choice = ask("\n请选择：")
@@ -812,6 +814,8 @@ def menu_quiz():
             paper_flow(book)
         elif choice == "7":
             delete_exercise_flow(book)
+        elif choice == "8":
+            bulk_import_flow(book)
         else:
             print("没有这个选项。")
 
@@ -1025,6 +1029,32 @@ def add_exercise_flow(book):
     db.add_exercise(book["id"], question, answer, chapter=chapter,
                     qtype=qtype, options=options, explanation=explanation)
     print("已加入题库。")
+
+
+def bulk_import_flow(book):
+    """一次导入一批题：CSV，或者从 Excel 直接复制出来的制表符文本。"""
+    print()
+    print("表头：章节,题型,题干,选项,答案,解析　（后四列可留空，顺序须一致）")
+    print("题型写：选择 / 填空 / 判断 / 简答 / 论述 / 问答 / 计算")
+    raw = ask("文件路径（CSV 或 txt）：")
+    if not raw:
+        return
+    path = Path(clean_path(raw))
+    if not path.exists():
+        print(f"找不到文件：{path}")
+        return
+
+    items, errors = bulk_import.parse_file(path)
+    for item in items:
+        db.add_exercise(book["id"], item["question"], item["answer"],
+                        chapter=item["chapter"], qtype=item["qtype"],
+                        options=item["options"], explanation=item["explanation"])
+    print(f"\n导入完成：新增 {len(items)} 道题。")
+    if errors:
+        print(f"有 {len(errors)} 行被跳过（前 8 行）：")
+        for line_no, reason in errors[:8]:
+            print(f"  第 {line_no} 行：{reason}")
+    pause()
 
 
 def list_exercise_flow(book):
