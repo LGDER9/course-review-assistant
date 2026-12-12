@@ -15,22 +15,29 @@ FONT_BIG = ("Microsoft YaHei UI", 16, "bold")
 FONT_TITLE = ("Microsoft YaHei UI", 11, "bold")
 FONT_HUGE = ("Microsoft YaHei UI", 20, "bold")
 
-BG = "#f4f5f7"
-CARD = "#ffffff"
-MUTED = "#6b7280"
-BLUE = "#2b6cb0"
-RED = "#c53030"
-GREEN = "#2f855a"
-ORANGE = "#b7791f"
+# 配色：暖纸底 + 墨绿主色 + 铜色点缀。
+# 不用高饱和的蓝，是因为长时间看复习材料，纯白底 + 亮蓝很刺眼；
+# 暖灰底配低饱和的绿，接近纸质书的观感，截图放到 README 里也不显得“廉价”。
+BG = "#f4f1ea"          # 页面底色：暖纸
+CARD = "#ffffff"        # 卡片
+WASH = "#f8f6f1"        # 卡片里的浅底（答案区、批改区）
+MUTED = "#757a72"       # 次要文字
+BLUE = "#2e5b52"        # 主色：墨绿（变量名沿用 BLUE，改色不用全项目替换）
+RED = "#a64a42"
+GREEN = "#3f6b4f"
+ORANGE = "#a87a34"
 
-# 这一版加进来的：文字色、描边、浅底
-INK = "#1f2430"
-BORDER = "#e4e7ec"
-SOFT = "#f0f2f5"
-BLUE_DARK = "#1f5b96"
-RED_DARK = "#9b2226"
-ORANGE_DARK = "#965f13"
-GREEN_DARK = "#276749"
+INK = "#1f2320"         # 正文近黑
+BORDER = "#ded8cb"      # 描边：偏暖的灰
+SOFT = "#ede9e0"        # 浅底
+BLUE_DARK = "#1f403a"
+RED_DARK = "#853a34"
+ORANGE_DARK = "#855d26"
+GREEN_DARK = "#2f523c"
+ACCENT_LIGHT = "#dde9e4"   # 选中行 / 标签底
+GOLD = "#b08a56"           # 铜色，只用在页头细线和极少数强调
+HEADER = "#1c2825"         # 页头深墨绿
+HEADER_MUTED = "#a9bcb4"
 
 SUPPORTED = (".txt", ".md", ".pdf", ".pptx", ".docx")
 
@@ -58,9 +65,10 @@ def apply_theme(root):
     style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(2, 8, 2, 0),
                     lightcolor=BG, darkcolor=BG, bordercolor=BG, fieldbackground=BG)
     style.configure("TNotebook.Tab", background=BG, foreground=MUTED,
-                    padding=(20, 10), font=FONT, borderwidth=0,
+                    padding=(22, 11), font=FONT, borderwidth=0,
                     lightcolor=BG, darkcolor=BG, bordercolor=BG)
     style.map("TNotebook.Tab",
+              font=[("selected", ("Microsoft YaHei UI", 10, "bold"))],
               background=[("selected", CARD)],
               foreground=[("selected", BLUE)],
               lightcolor=[("selected", CARD)],
@@ -68,25 +76,25 @@ def apply_theme(root):
               bordercolor=[("selected", CARD)])
 
     # 普通按钮（各页签里那些）
-    style.configure("TButton", background="#e9edf2", foreground=INK, borderwidth=0,
-                    padding=(13, 7), font=FONT)
+    style.configure("TButton", background=SOFT, foreground=INK, borderwidth=0,
+                    padding=(14, 7), font=FONT)
     style.map("TButton",
-              background=[("active", "#dde3ea"), ("disabled", "#f1f3f6")],
-              foreground=[("disabled", "#aab2bc")])
+              background=[("active", "#e3ded2"), ("disabled", "#f1eee7")],
+              foreground=[("disabled", "#b3b7ae")])
 
     # 主要动作：实心蓝
     style.configure("Primary.TButton", background=BLUE, foreground="white",
                     borderwidth=0, padding=(18, 9), font=FONT)
     style.map("Primary.TButton",
-              background=[("active", BLUE_DARK), ("disabled", "#c9d6e3")],
+              background=[("active", BLUE_DARK), ("disabled", "#c3d2cd")],
               foreground=[("disabled", "#f2f6fa")])
 
     # 次要动作：白底描边感（没有边框，用浅灰底区分）
-    style.configure("Ghost.TButton", background=CARD, foreground=MUTED,
+    style.configure("Ghost.TButton", background=CARD, foreground=INK,
                     borderwidth=0, padding=(14, 8), font=FONT)
     style.map("Ghost.TButton",
               background=[("active", SOFT), ("disabled", CARD)],
-              foreground=[("active", INK), ("disabled", "#b8bfc8")])
+              foreground=[("active", INK), ("disabled", "#b6b9b0")])
 
     # 三档反馈：平时就是彩色的，没看答案时变灰
     for color, dark, name in ((RED, RED_DARK, "Grade1.TButton"),
@@ -95,8 +103,22 @@ def apply_theme(root):
         style.configure(name, background=color, foreground="white",
                         borderwidth=0, padding=(16, 9), font=FONT)
         style.map(name,
-                  background=[("active", dark), ("disabled", "#e9ecf0")],
-                  foreground=[("active", "white"), ("disabled", "#aab2bc")])
+                  background=[("active", dark), ("disabled", "#eae6dd")],
+                  foreground=[("active", "white"), ("disabled", "#b3b7ae")])
+
+    # 页头里的教材下拉框：深底浅字，跟页头融在一起
+    style.configure("Header.TCombobox", fieldbackground="#26332f", background="#26332f",
+                    foreground="#e8eee9", arrowcolor=HEADER_MUTED, bordercolor="#3a4a45",
+                    padding=5, borderwidth=1)
+    style.map("Header.TCombobox",
+              background=[("readonly", "#26332f"), ("active", "#2f3f3a")],
+              lightcolor=[("readonly", "#26332f")],
+              darkcolor=[("readonly", "#26332f")],
+              fieldbackground=[("readonly", "#26332f")],
+              foreground=[("readonly", "#e8eee9")],
+              selectbackground=[("readonly", "#26332f")],
+              selectforeground=[("readonly", "#e8eee9")],
+              bordercolor=[("focus", GOLD)])
 
     # 输入框与下拉框：白底、轻微内边距
     style.configure("TEntry", fieldbackground=CARD, padding=6, borderwidth=1,
@@ -115,12 +137,12 @@ def apply_theme(root):
                     font=("Microsoft YaHei UI", 9, "bold"), relief="flat",
                     borderwidth=0, padding=(6, 9))
     style.map("Treeview",
-              background=[("selected", "#e3edfa")],
-              foreground=[("selected", BLUE)])
+              background=[("selected", ACCENT_LIGHT)],
+              foreground=[("selected", BLUE_DARK)])
     style.map("Treeview.Heading", background=[("active", SOFT)])
 
     # 进度条：细一点，别抢视线
-    style.configure("Thin.Horizontal.TProgressbar", troughcolor="#dbe1e9", background=BLUE,
+    style.configure("Thin.Horizontal.TProgressbar", troughcolor="#e4ded3", background=BLUE,
                     thickness=7, borderwidth=0, lightcolor=BLUE, darkcolor=BLUE)
     return style
 
@@ -135,7 +157,7 @@ def scroll_pair(container, widget, bg=CARD):
     """
     bar = tk.Scrollbar(container, orient="vertical", command=widget.yview,
                        width=13, bd=0, relief="flat", highlightthickness=0,
-                       troughcolor=bg, bg="#d9dee6", activebackground="#c3cad4")
+                       troughcolor=bg, bg="#d8d2c5", activebackground="#c4bcab")
     widget.configure(yscrollcommand=bar.set)
     bar.pack(side="right", fill="y")
     return bar
@@ -159,4 +181,4 @@ def set_text(widget, content):
 
 
 def hline(parent):
-    tk.Frame(parent, height=1, bg="#e2e5e9").pack(fill="x", padx=14, pady=4)
+    tk.Frame(parent, height=1, bg=BORDER).pack(fill="x", padx=14, pady=4)

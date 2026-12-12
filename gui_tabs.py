@@ -30,9 +30,20 @@ from dialogs import (
 from flows import _save_points, page_text
 from main import guess_title
 from ui_widgets import (
-    BG, BLUE, BORDER, CARD, FONT, FONT_HUGE, FONT_SMALL,
-    INK, MUTED, SOFT, SUPPORTED, read_only_text, scroll_pair, set_text,
+    ACCENT_LIGHT, BG, BLUE, BLUE_DARK, BORDER, CARD, FONT, FONT_HUGE, FONT_SMALL,
+    GOLD, INK, MUTED, SOFT, SUPPORTED, WASH, read_only_text, scroll_pair, set_text,
 )
+
+
+def _row_get(row, key, default=None):
+    """
+    取字段：题库里是 sqlite3.Row，挖空题是 dict，两者都可能在 _show_question 里出现。
+    Row 没有 .get()，直接 question.get("page") 会让普通自测在打开题目时崩掉。
+    """
+    try:
+        return row[key]
+    except (IndexError, KeyError):
+        return default
 
 
 class ReviewTab(ttk.Frame):
@@ -46,26 +57,36 @@ class ReviewTab(ttk.Frame):
         self.undo_stack = []        # 每次打分的旧调度，支持连续撤销几步
 
         head = tk.Frame(self, bg=BG)
-        head.pack(fill="x", padx=24, pady=(16, 2))
-        self.stat_label = tk.Label(head, text="", font=("Microsoft YaHei UI", 14, "bold"),
-                                   bg=BG, fg=INK, anchor="w")
-        self.stat_label.pack(side="left")
+        head.pack(fill="x", padx=24, pady=(16, 0))
+
+        # 三个数字块：数字大、标签小，比一整行“待复习 X 条 · 已复习 Y 条”更好扫
+        stats = tk.Frame(head, bg=BG)
+        stats.pack(side="left")
+        self.due_value = self._stat_block(stats, "待复习")
+        self.done_value = self._stat_block(stats, "已复习")
+        self.streak_value = self._stat_block(stats, "连续天数")
 
         ttk.Button(head, text="重新抽取", style="Ghost.TButton",
-                   command=self.refresh).pack(side="right")
+                   command=self.refresh).pack(side="right", pady=(6, 0))
         self.undo_btn = ttk.Button(head, text="撤销上一次", style="Ghost.TButton",
                                    command=self.undo)
-        self.undo_btn.pack(side="right", padx=(0, 8))
+        self.undo_btn.pack(side="right", padx=(0, 8), pady=(6, 0))
         self.undo_btn.state(["disabled"])
-        self.progress = ttk.Progressbar(head, length=240, mode="determinate",
+
+        # 目标进度单独一行，细一点，不跟数字抢
+        goal_row = tk.Frame(self, bg=BG)
+        goal_row.pack(fill="x", padx=24, pady=(2, 0))
+        tk.Label(goal_row, text="今日目标", bg=BG, fg=MUTED, font=FONT_SMALL).pack(side="left")
+        self.progress = ttk.Progressbar(goal_row, length=260, mode="determinate",
                                         style="Thin.Horizontal.TProgressbar")
-        self.progress.pack(side="right", padx=(0, 8))
-        # 进度条空的时候只有一条灰槽，看不出是进度，所以右边补个数字
-        self.progress_text = tk.Label(head, text="", bg=BG, fg=MUTED, font=FONT_SMALL)
-        self.progress_text.pack(side="right")
+        self.progress.pack(side="left", padx=(10, 8))
+        self.progress_text = tk.Label(goal_row, text="", bg=BG, fg=MUTED, font=FONT_SMALL)
+        self.progress_text.pack(side="left")
 
         card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         card.pack(fill="both", expand=True, padx=24, pady=(10, 18))
+        # 左侧一条墨绿细线，像书页的装订边，给大块白卡一个落点
+        tk.Frame(card, bg=BLUE, width=3).place(x=1, y=1, relheight=1)
 
         inner = tk.Frame(card, bg=CARD)
         inner.pack(fill="both", expand=True, padx=28, pady=(22, 18))
@@ -76,7 +97,7 @@ class ReviewTab(ttk.Frame):
         # 题型标签：做成一个小色块，别和正文挤在一起
         tag_row = tk.Frame(inner, bg=CARD)
         tag_row.pack(fill="x", pady=(8, 0))
-        self.tag_label = tk.Label(tag_row, text="", fg=BLUE, bg="#eaf2fb", font=FONT_SMALL,
+        self.tag_label = tk.Label(tag_row, text="", fg=BLUE, bg=ACCENT_LIGHT, font=FONT_SMALL,
                                   padx=9, pady=3, anchor="w")
         self.tag_label.pack(side="left")
 
@@ -90,10 +111,10 @@ class ReviewTab(ttk.Frame):
                  anchor="w").pack(fill="x", pady=(0, 4))
         answer_wrap = tk.Frame(inner, bg=CARD)
         answer_wrap.pack(fill="both", expand=True)
-        self.answer = read_only_text(answer_wrap, height=9, bg="#f7f9fb")
+        self.answer = read_only_text(answer_wrap, height=8, bg=WASH)
         self.answer.configure(padx=14, pady=12, spacing1=2, spacing3=4)
         self.answer.pack(side="left", fill="both", expand=True)
-        scroll_pair(answer_wrap, self.answer, bg="#f7f9fb")
+        scroll_pair(answer_wrap, self.answer, bg=WASH)
 
         buttons = tk.Frame(inner, bg=CARD)
         buttons.pack(fill="x", pady=(18, 0))
@@ -145,6 +166,15 @@ class ReviewTab(ttk.Frame):
         self.index = 0
         self._show()
 
+    def _stat_block(self, parent, caption):
+        box = tk.Frame(parent, bg=BG)
+        box.pack(side="left", padx=(0, 34))
+        value = tk.Label(box, text="0", font=("Microsoft YaHei UI", 19, "bold"),
+                         bg=BG, fg=INK, anchor="w")
+        value.pack(anchor="w")
+        tk.Label(box, text=caption, font=FONT_SMALL, bg=BG, fg=MUTED).pack(anchor="w")
+        return value
+
     def _update_stat(self):
         book = self.app.book
         if not book:
@@ -154,18 +184,16 @@ class ReviewTab(ttk.Frame):
         goal = max(1, int(getattr(config, "DAILY_GOAL", 20) or 20))
         streak = db.streak(book["id"])
 
-        line = f"今日待复习 {due} 条　·　已复习 {done} 条"
-        if done >= goal:
-            line += "　·　今日目标已完成 ✓"
-        elif streak:
-            line += f"　·　连续 {streak} 天"
-        else:
-            line += f"　·　今日目标 {goal} 条"
-        self.stat_label.configure(text=line)
+        self.due_value.configure(text=str(due))
+        self.done_value.configure(text=str(done))
+        self.streak_value.configure(text=str(streak))
 
         # 进度条按「每日目标」走，而不是按今天还剩多少：目标是固定的，看得见终点
         self.progress.configure(maximum=goal, value=min(done, goal))
-        self.progress_text.configure(text=f"{min(done, goal)} / {goal}")
+        if done >= goal:
+            self.progress_text.configure(text=f"{goal} / {goal}　目标已完成 ✓", fg=BLUE_DARK)
+        else:
+            self.progress_text.configure(text=f"{min(done, goal)} / {goal}", fg=MUTED)
 
     def _enable_grades(self, enabled):
         """三档反馈按钮：没看答案前是灰的，看过答案才点亮。"""
@@ -352,7 +380,7 @@ class SearchTab(ttk.Frame):
         left.pack_propagate(False)
         self.listbox = tk.Listbox(left, font=FONT, activestyle="none",
                                   exportselection=False, relief="flat", bd=0,
-                                  bg=CARD, fg=INK, selectbackground="#e3edfa",
+                                  bg=CARD, fg=INK, selectbackground=ACCENT_LIGHT,
                                   selectforeground=INK, highlightthickness=0)
         self.listbox.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
         scroll_pair(left, self.listbox, bg=CARD)
@@ -360,13 +388,14 @@ class SearchTab(ttk.Frame):
 
         right = tk.Frame(body, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         right.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        tk.Frame(right, bg=BLUE, width=3).place(x=1, y=1, relheight=1)
 
         detail_wrap = tk.Frame(right, bg=CARD)
         detail_wrap.pack(fill="both", expand=True, padx=14, pady=(14, 8))
-        self.detail = read_only_text(detail_wrap, height=14, bg="#f7f9fb")
+        self.detail = read_only_text(detail_wrap, height=14, bg=WASH)
         self.detail.configure(padx=14, pady=12, spacing1=2, spacing3=4)
         self.detail.pack(side="left", fill="both", expand=True)
-        scroll_pair(detail_wrap, self.detail, bg="#f7f9fb")
+        scroll_pair(detail_wrap, self.detail, bg=WASH)
 
         actions = tk.Frame(right, bg=CARD)
         actions.pack(fill="x", padx=14, pady=(0, 14))
@@ -523,10 +552,10 @@ class ImportTab(ttk.Frame):
         log_card.pack(fill="both", expand=True, padx=24, pady=(0, 18))
         log_wrap = tk.Frame(log_card, bg=CARD)
         log_wrap.pack(fill="both", expand=True, padx=14, pady=14)
-        self.log = read_only_text(log_wrap, height=15, bg="#f7f9fb")
+        self.log = read_only_text(log_wrap, height=15, bg=WASH)
         self.log.configure(padx=14, pady=12)
         self.log.pack(side="left", fill="both", expand=True)
-        scroll_pair(log_wrap, self.log, bg="#f7f9fb")
+        scroll_pair(log_wrap, self.log, bg=WASH)
         self._log_started = False
         set_text(self.log, "导入日志会显示在这里：读了哪几页、切出几条知识点、"
                            "哪一页没读到文字。\n\n"
@@ -737,6 +766,7 @@ class QuizTab(ttk.Frame):
 
         card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         card.pack(fill="both", expand=True, padx=24, pady=(8, 18))
+        tk.Frame(card, bg=BLUE, width=3).place(x=1, y=1, relheight=1)
 
         self.question_label = tk.Label(card, text="选好章节和题数，点「开始自测」。",
                                        font=("Microsoft YaHei UI", 15), bg=CARD, fg=INK,
@@ -765,10 +795,10 @@ class QuizTab(ttk.Frame):
                  anchor="w").pack(fill="x", padx=26)
         feedback_wrap = tk.Frame(card, bg=CARD)
         feedback_wrap.pack(fill="both", expand=True, padx=26, pady=(4, 20))
-        self.feedback = read_only_text(feedback_wrap, height=11, bg="#f7f9fb")
+        self.feedback = read_only_text(feedback_wrap, height=11, bg=WASH)
         self.feedback.configure(padx=14, pady=12, spacing1=2, spacing3=4)
         self.feedback.pack(side="left", fill="both", expand=True)
-        scroll_pair(feedback_wrap, self.feedback, bg="#f7f9fb")
+        scroll_pair(feedback_wrap, self.feedback, bg=WASH)
         self._set_feedback("开始自测后，这里会显示批改：命中了哪几个要点、"
                            "漏了哪几个词、这一题得几分。")
 
@@ -958,7 +988,7 @@ class QuizTab(ttk.Frame):
 
         question = self.current
         head = f"[{question['chapter'] or '未分章'}]　{question['qtype']}\n\n{question['question']}"
-        if question.get("page"):
+        if _row_get(question, "page"):
             head += f"\n（原文第 {question['page']} 页）"
         self.question_label.configure(text=head)
 
@@ -1026,7 +1056,7 @@ class QuizTab(ttk.Frame):
 
     def _finish(self, ok):
         question = self.current
-        if question.get("qtype") == "挖空":
+        if _row_get(question, "qtype") == "挖空":
             self._finish_cloze(ok)
             return
         db.record_attempt(question["id"], self.answer_entry.get().strip(), 1 if ok else 0)
@@ -1061,7 +1091,7 @@ class QuizTab(ttk.Frame):
             self.wrong += 1
 
         lines = ["✓ 答对了" if ok else "✗ 差一点，横线上是「%s」" % question["answer"]]
-        where = f"第 {question['page']} 页" if question.get("page") else "原文"
+        where = f"第 {question['page']} 页" if _row_get(question, "page") else "原文"
         lines.append(f"原文位置：{where}")
         if not ok:
             lines.append("去「知识点检索」搜这个词，可以看到完整段落和前后文，"
@@ -1123,10 +1153,10 @@ class FocusTab(ttk.Frame):
         right = tk.Frame(body, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         right.pack(side="left", fill="both", expand=True, padx=(12, 0))
         # 中文长句没有空格，按词换行会把整段挤到下一行，这里按字换行
-        self.detail = read_only_text(right, height=14, wrap="char", bg="#f7f9fb")
+        self.detail = read_only_text(right, height=14, wrap="char", bg=WASH)
         self.detail.configure(padx=14, pady=12, spacing1=2, spacing3=4)
         self.detail.pack(side="left", fill="both", expand=True, padx=(14, 0), pady=14)
-        scroll_pair(right, self.detail, bg="#f7f9fb")
+        scroll_pair(right, self.detail, bg=WASH)
 
     def refresh(self):
         book = self.app.book
@@ -1166,6 +1196,7 @@ class FocusTab(ttk.Frame):
         box.tag_configure("sub", font=FONT_SMALL, foreground=MUTED, spacing3=14)
         box.tag_configure("num", font=("Microsoft YaHei UI", 11, "bold"), foreground=BLUE,
                           spacing1=10, spacing3=2)
+        box.tag_configure("star", font=("Microsoft YaHei UI", 11, "bold"), foreground=GOLD)
         box.tag_configure("body", font=FONT, foreground=INK, lmargin2=44,
                           spacing1=10, spacing3=3)
         box.tag_configure("meta", font=FONT_SMALL, foreground=MUTED, lmargin1=44,
@@ -1179,7 +1210,7 @@ class FocusTab(ttk.Frame):
         for index, (score, signals, kp) in enumerate(ranked, start=1):
             box.insert("end", f"{index:02d}", "num")
             if kp["is_key"]:
-                box.insert("end", " ★", "num")
+                box.insert("end", " ★", "star")
             box.insert("end", "\t", "num")
             box.insert("end", " ".join(kp["content"].split()) + "\n", "body")
 

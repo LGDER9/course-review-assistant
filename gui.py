@@ -19,7 +19,7 @@ import config
 import db
 from gui_tabs import FocusTab, ImportTab, QuizTab, ReviewTab, SearchTab, StatsTab
 from ui_widgets import (
-    BG, BLUE, FONT, FONT_SMALL, apply_theme,
+    BG, FONT, FONT_SMALL, GOLD, HEADER, HEADER_MUTED, apply_theme,
 )
 
 
@@ -44,23 +44,27 @@ class App(tk.Tk):
 
     # ------------------------------------------------ 顶部：教材切换
     def _build_header(self):
-        bar = tk.Frame(self, bg=BLUE)
+        bar = tk.Frame(self, bg=HEADER)
         bar.pack(fill="x")
-        tk.Label(bar, text="课程复习助手", bg=BLUE, fg="white",
-                 font=("Microsoft YaHei UI", 15, "bold")).pack(side="left", padx=24, pady=14)
-        tk.Label(bar, text="本地知识库 · 间隔重复 · 离线可用", bg=BLUE, fg="#bcd7f0",
-                 font=FONT_SMALL).pack(side="left", padx=(0, 10), pady=(6, 0))
+        tk.Label(bar, text="课程复习助手", bg=HEADER, fg="#ffffff",
+                 font=("Microsoft YaHei UI", 16, "bold")).pack(side="left", padx=24, pady=15)
+        tk.Label(bar, text="本地知识库　·　间隔重复　·　离线可用", bg=HEADER, fg=HEADER_MUTED,
+                 font=FONT_SMALL).pack(side="left", padx=(0, 10), pady=(7, 0))
 
         self.book_var = tk.StringVar()
         self.book_box = ttk.Combobox(bar, textvariable=self.book_var,
-                                     state="readonly", width=38, font=FONT)
-        self.book_box.pack(side="right", padx=(8, 22), pady=14)
+                                     state="readonly", width=38, font=FONT,
+                                     style="Header.TCombobox")
+        self.book_box.pack(side="right", padx=(8, 22), pady=15)
         self.book_box.bind("<<ComboboxSelected>>", self._on_book_change)
-        tk.Label(bar, text="当前教材", bg=BLUE, fg="#d6e6f7", font=FONT).pack(side="right")
+        tk.Label(bar, text="当前教材", bg=HEADER, fg=HEADER_MUTED, font=FONT).pack(side="right")
+
+        # 一条铜色细线，把深色页头和暖纸底色隔开，比直接切一刀柔和
+        tk.Frame(self, height=2, bg=GOLD).pack(fill="x")
 
     def _build_body(self):
         self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill="both", expand=True, padx=14, pady=(6, 10))
+        self.notebook.pack(fill="both", expand=True, padx=18, pady=(10, 12))
 
         self.tab_review = ReviewTab(self.notebook, self)
         self.tab_search = SearchTab(self.notebook, self)

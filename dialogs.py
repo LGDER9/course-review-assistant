@@ -18,7 +18,7 @@ import paper
 from console import normalize_answer
 from flows import page_text
 from ui_widgets import (
-    BG, BLUE, CARD, FONT, FONT_BIG, FONT_SMALL, FONT_TITLE,
+    BG, BLUE, BORDER, CARD, FONT, FONT_BIG, FONT_SMALL, FONT_TITLE,
     GREEN, MUTED, ORANGE, RED, hline, read_only_text, set_text,
 )
 
@@ -169,8 +169,8 @@ class PaperWindow(tk.Toplevel):
 
         body = tk.Frame(self, bg=BG)
         body.pack(fill="both", expand=True, padx=12, pady=10)
-        text = read_only_text(body, height=28, bg="#ffffff")
-        text.configure(highlightthickness=1, highlightbackground="#e5e8ed")
+        text = read_only_text(body, height=28, bg=CARD)
+        text.configure(highlightthickness=1, highlightbackground=BORDER)
         text.pack(side="left", fill="both", expand=True)
         bar = ttk.Scrollbar(body, command=text.yview)
         bar.pack(side="right", fill="y")
@@ -237,7 +237,7 @@ class EditPointDialog(tk.Toplevel):
         tk.Label(wrap, text="正文", bg=BG, font=FONT).pack(anchor="w", pady=(12, 2))
         self.body = tk.Text(wrap, height=12, width=66, font=FONT, wrap="word",
                             relief="flat", padx=8, pady=6,
-                            highlightthickness=1, highlightbackground="#dfe3e8")
+                            highlightthickness=1, highlightbackground=BORDER)
         self.body.pack(fill="both", expand=True)
         self.body.insert("1.0", kp["content"])
 
@@ -299,7 +299,7 @@ class AddExerciseDialog(tk.Toplevel):
         tk.Label(wrap, text="题干", bg=BG, font=FONT).pack(anchor="w", pady=(12, 2))
         self.question = tk.Text(wrap, height=4, width=64, font=FONT, wrap="word",
                                 relief="flat", padx=8, pady=6,
-                                highlightthickness=1, highlightbackground="#dfe3e8")
+                                highlightthickness=1, highlightbackground=BORDER)
         self.question.pack(fill="x")
 
         tk.Label(wrap, text="选项（只有选择题要填，用分号隔开，如 A．栈；B．队列）",
@@ -374,8 +374,8 @@ class WrongBookWindow(tk.Toplevel):
         self.tree.pack(fill="both", expand=False, padx=14, pady=6)
         self.tree.bind("<<TreeviewSelect>>", self._show)
 
-        self.detail = read_only_text(self, height=9, bg="#ffffff")
-        self.detail.configure(highlightthickness=1, highlightbackground="#e5e8ed")
+        self.detail = read_only_text(self, height=9, bg=CARD)
+        self.detail.configure(highlightthickness=1, highlightbackground=BORDER)
         self.detail.pack(fill="both", expand=True, padx=14, pady=(0, 8))
 
         buttons = tk.Frame(self, bg=BG)
