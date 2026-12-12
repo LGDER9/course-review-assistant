@@ -32,7 +32,7 @@ RED_DARK = "#9b2226"
 ORANGE_DARK = "#965f13"
 GREEN_DARK = "#276749"
 
-SUPPORTED = (".txt", ".md", ".pdf", ".pptx")
+SUPPORTED = (".txt", ".md", ".pdf", ".pptx", ".docx")
 
 
 def apply_theme(root):

@@ -4,6 +4,7 @@ file_parser.py —— 读取课件并把长文本切成一条条知识点
 
 支持的格式：
     .txt / .md        只用标准库，任何时候都能用
+    .docx             只用标准库（zip + XML），老师发的 Word 讲义直接能导
     .pdf / .pptx      需要可选依赖（pypdf、python-pptx），没装会给出提示而不是报错崩溃
 
 设计原则：基础功能不依赖第三方库，装了解析库再多两种格式。
@@ -15,6 +16,7 @@ from pathlib import Path
 TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".text"}
 PDF_SUFFIXES = {".pdf"}
 PPT_SUFFIXES = {".pptx"}
+DOCX_SUFFIXES = {".docx"}
 
 # 章节数字可能是阿拉伯数字，也可能是中文数字
 _NUM = r"[0-9一二三四五六七八九十百零两]+"
@@ -212,6 +214,42 @@ def extract_pptx(path):
         return "", f"解析 PPT 失败：{exc}"
 
 
+def extract_docx(path):
+    """
+    提取 Word（.docx）正文。返回 (文本, 提示信息)。
+
+    .docx 本质是个 zip，正文在 word/document.xml，只用标准库就能读，
+    不用额外装 python-docx。样式名以 Heading 开头的段落当成小标题，
+    前后各留一个空行，切分时才能识别成章节。
+    """
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    try:
+        with zipfile.ZipFile(path) as package:
+            if "word/document.xml" not in package.namelist():
+                return "", "这不是有效的 Word 文件（缺 word/document.xml）"
+            root = ET.fromstring(package.read("word/document.xml"))
+    except Exception as exc:
+        return "", f"解析 Word 失败：{exc}"
+
+    blocks = []
+    for paragraph in root.iter(f"{ns}p"):
+        text = "".join(node.text or "" for node in paragraph.iter(f"{ns}t")).strip()
+        if not text:
+            continue
+        style = paragraph.find(f"{ns}pPr/{ns}pStyle")
+        style_name = (style.get(f"{ns}val") if style is not None else "") or ""
+        style_name = style_name.replace(" ", "").lower()
+        is_heading = style_name.startswith("heading") or style_name.startswith("标题")
+        blocks.append(f"\n{text}\n" if is_heading else text)
+
+    if not blocks:
+        return "", "Word 里没有提取到文字，可能是空的或者全是图片"
+    return "\n".join(blocks), f"成功提取 {len(blocks)} 段文字"
+
+
 def extract_any(path):
     """统一入口：根据后缀选解析方式，返回 (文本, 提示信息)。"""
     path = Path(path)
@@ -225,9 +263,13 @@ def extract_any(path):
         return extract_pdf(path)
     if suffix in PPT_SUFFIXES:
         return extract_pptx(path)
+    if suffix in DOCX_SUFFIXES:
+        return extract_docx(path)
     if suffix == ".ppt":
         return "", "旧版 .ppt 格式不支持，请在 PowerPoint 里另存为 .pptx"
-    return "", f"暂不支持的格式：{suffix}，目前支持 txt / md / pdf / pptx"
+    if suffix == ".doc":
+        return "", "旧版 .doc 格式不支持，请在 Word 里另存为 .docx"
+    return "", f"暂不支持的格式：{suffix}，目前支持 txt / md / pdf / pptx / docx"
 
 
 # ---------------------------------------------------------------- 切分

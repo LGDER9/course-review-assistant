@@ -11,6 +11,7 @@ from pathlib import Path
 
 import ai_helper
 import bulk_import
+import cloze
 import db
 import grading
 import linker
@@ -37,6 +38,7 @@ def menu_quiz():
         print("  6. 生成一套模拟卷")
         print("  7. 删除习题")
         print("  8. 从表格批量导入题库")
+        print("  9. 挖空自测（不用题库，直接挖知识点）")
         print("  0. 返回主菜单")
 
         choice = ask("\n请选择：")
@@ -58,6 +60,8 @@ def menu_quiz():
             delete_exercise_flow(book)
         elif choice == "8":
             bulk_import_flow(book)
+        elif choice == "9":
+            cloze_flow(book)
         else:
             print("没有这个选项。")
 
@@ -271,6 +275,50 @@ def add_exercise_flow(book):
     db.add_exercise(book["id"], question, answer, chapter=chapter,
                     qtype=qtype, options=options, explanation=explanation)
     print("已加入题库。")
+
+
+def cloze_flow(book):
+    """挖空自测：从知识点正文里挑术语挖掉，让人默写。不写题库，也不动正确率。"""
+    chapters = [row["chapter"] for row in db.chapters_of(book["id"])]
+    if not chapters:
+        print("\n这本书还没有知识点，先到菜单 3 导课件。")
+        pause()
+        return
+
+    print("\n章节：" + "、".join(name or "未分章" for name in chapters))
+    pick = ask("只练某一章？直接回车练全部：")
+    chapter = pick if pick and pick in chapters else None
+
+    try:
+        size = int(ask("练几题（回车默认 5）：") or 5)
+    except ValueError:
+        size = 5
+
+    items = cloze.build(book["id"], chapter, limit=max(1, min(size, 50)))
+    if not items:
+        print("这一章没有能挖空的句子，换一章或先补课件。")
+        pause()
+        return
+
+    right = 0
+    for index, item in enumerate(items, start=1):
+        print()
+        line("─")
+        print(f"第 {index} / {len(items)} 题　[{item['chapter'] or '未分章'}]")
+        print(item["question"])
+        typed = ask("横线上是什么：")
+        if typed is None:
+            break
+        ok = cloze.check(typed, item["answer"])
+        right += 1 if ok else 0
+        if ok:
+            print("✓ 对")
+        else:
+            where = f"（原文第 {item['page']} 页）" if item.get("page") else ""
+            print(f"✗ 答案是「{item['answer']}」{where}")
+
+    print(f"\n这一轮命中 {right} / {len(items)}。挖空不计入题库正确率。")
+    pause()
 
 
 def bulk_import_flow(book):

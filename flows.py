@@ -316,7 +316,7 @@ def menu_import():
 
     while True:
         title(f"3. 资料导入　当前教材：[{book['book_code']}] 《{book['book_name']}》")
-        print("  1. 导入单个文件（txt / md / pdf / pptx）")
+        print("  1. 导入单个文件（txt / md / pdf / pptx / docx）")
         print("  2. 批量导入整个文件夹")
         print("  3. 手动粘贴一段文字")
         print("  4. 查看已导入资料")
@@ -425,7 +425,7 @@ def page_text(kp):
 
 
 def import_file_flow(book):
-    print("\n支持格式：txt / md / pdf / pptx")
+    print("\n支持格式：txt / md / pdf / pptx / docx")
     print("提示：可以直接把文件拖进这个窗口，路径会自动填进来。")
     raw = ask("文件路径：")
     if not raw:

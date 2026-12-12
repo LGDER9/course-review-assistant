@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import bulk_import
+import cloze
 import config
 import db
 import export
@@ -150,10 +151,21 @@ class ReviewTab(ttk.Frame):
             return
         due = db.count_due(book["id"])
         done = db.reviewed_today(book["id"])
-        self.stat_label.configure(text=f"今日待复习 {due} 条　·　已复习 {done} 条")
-        total = due + done
-        self.progress.configure(maximum=max(1, total), value=done)
-        self.progress_text.configure(text=f"{done} / {total}")
+        goal = max(1, int(getattr(config, "DAILY_GOAL", 20) or 20))
+        streak = db.streak(book["id"])
+
+        line = f"今日待复习 {due} 条　·　已复习 {done} 条"
+        if done >= goal:
+            line += "　·　今日目标已完成 ✓"
+        elif streak:
+            line += f"　·　连续 {streak} 天"
+        else:
+            line += f"　·　今日目标 {goal} 条"
+        self.stat_label.configure(text=line)
+
+        # 进度条按「每日目标」走，而不是按今天还剩多少：目标是固定的，看得见终点
+        self.progress.configure(maximum=goal, value=min(done, goal))
+        self.progress_text.configure(text=f"{min(done, goal)} / {goal}")
 
     def _enable_grades(self, enabled):
         """三档反馈按钮：没看答案前是灰的，看过答案才点亮。"""
@@ -481,7 +493,7 @@ class ImportTab(ttk.Frame):
 
         tk.Label(self, text="把老师的课件导进来，程序会按章节切成一条条知识点。",
                  font=("Microsoft YaHei UI", 14, "bold"), bg=BG, fg=INK).pack(anchor="w", padx=24, pady=(16, 2))
-        tk.Label(self, text="支持 txt / md / pdf / pptx；扫描版 PDF 和旧版 .ppt 读不出文字。",
+        tk.Label(self, text="支持 txt / md / pdf / pptx / docx；扫描版 PDF、旧版 .ppt 和 .doc 读不出文字。",
                  fg=MUTED, bg=BG, font=FONT_SMALL).pack(anchor="w", padx=26)
 
         actions = tk.Frame(self, bg=BG)
@@ -538,7 +550,7 @@ class ImportTab(ttk.Frame):
     def pick_file(self):
         path = filedialog.askopenfilename(
             title="选择课件",
-            filetypes=[("课件文件", "*.txt *.md *.pdf *.pptx"), ("所有文件", "*.*")],
+            filetypes=[("课件文件", "*.txt *.md *.pdf *.pptx *.docx"), ("所有文件", "*.*")],
         )
         if path:
             self._import([Path(path)])
@@ -702,6 +714,8 @@ class QuizTab(ttk.Frame):
         self.size_box.pack(side="left", padx=8)
         ttk.Button(top, text="开始自测", style="Primary.TButton",
                    command=self.start).pack(side="left", padx=4)
+        ttk.Button(top, text="挖空自测", style="Ghost.TButton",
+                   command=self.start_cloze).pack(side="left")
         ttk.Button(top, text="出模拟卷…", style="Ghost.TButton",
                    command=self.open_paper).pack(side="left")
         self.progress_label = tk.Label(top, text="", fg=MUTED, bg=BG, font=FONT)
@@ -764,6 +778,11 @@ class QuizTab(ttk.Frame):
         if book:
             # 只列有题的章节：有知识点但没录题的那一章，选了也做不了，干脆不出现
             values += [row["chapter"] or "未分章" for row in db.exercise_chapters(book["id"])]
+            # 一章还没录题，但知识点是有的——挖空自测要用到这些章节
+            for row in db.chapters_of(book["id"]):
+                name = row["chapter"] or "未分章"
+                if name not in values:
+                    values.append(name)
         self.chapter_box.configure(values=values)
         if keep in values:
             self.chapter_box.set(keep)      # 切页签回来时保留原来的选择
@@ -878,6 +897,35 @@ class QuizTab(ttk.Frame):
         self.wrong = 0
         self._show_question()
 
+    def start_cloze(self):
+        """没题库也能练：拿知识点正文挖空，让人默写术语。"""
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        chapter = self.chapter_box.get()
+        chapter = None if chapter in ("", "全部章节") else chapter
+        try:
+            size = max(1, int(self.size_box.get()))
+        except ValueError:
+            size = config.QUIZ_SIZE
+        size = min(size, 30)
+
+        items = cloze.build(book["id"], chapter, limit=size)
+        if not items:
+            messagebox.showinfo(
+                "这一章没有能挖空的句子",
+                "挖空是从知识点正文里挑一个术语挖掉。\n"
+                "如果这里还没有内容，先去「资料导入」导课件；\n"
+                "如果这一章的句子都太短，换「全部章节」再试。")
+            return
+
+        self.questions = items
+        self.position = 0
+        self.correct = 0
+        self.wrong = 0
+        self._show_question()
+
     def _show_question(self):
         self._clear_options()
         self.answer_entry.delete(0, "end")
@@ -905,6 +953,8 @@ class QuizTab(ttk.Frame):
 
         question = self.current
         head = f"[{question['chapter'] or '未分章'}]　{question['qtype']}\n\n{question['question']}"
+        if question.get("page"):
+            head += f"\n（原文第 {question['page']} 页）"
         self.question_label.configure(text=head)
 
         if question["qtype"] == "选择" and question["options"]:
@@ -920,6 +970,10 @@ class QuizTab(ttk.Frame):
             return
         question = self.current
         typed = self.answer_entry.get().strip()
+
+        if question["qtype"] == "挖空":
+            self._finish(cloze.check(typed, question["answer"]))
+            return
 
         if question["qtype"] in ("简答", "论述", "问答"):
             self.mode = "judging"
@@ -967,6 +1021,9 @@ class QuizTab(ttk.Frame):
 
     def _finish(self, ok):
         question = self.current
+        if question.get("qtype") == "挖空":
+            self._finish_cloze(ok)
+            return
         db.record_attempt(question["id"], self.answer_entry.get().strip(), 1 if ok else 0)
         if ok:
             self.correct += 1
@@ -981,6 +1038,30 @@ class QuizTab(ttk.Frame):
             if found:
                 names = "、".join(guess_title(kp["content"]) for _score, kp in found)
                 lines.append(f"↺ 已把相关原文「{names}」放回明天的复习队列")
+        self._set_feedback("\n".join(lines))
+
+        self.mode = "judging"
+        self.submit_btn.configure(state="disabled")
+        for child in self.judge_frame.winfo_children():
+            child.destroy()
+        ttk.Button(self.judge_frame, text="下一题", style="Primary.TButton",
+                   command=self._next).pack(side="left", pady=4)
+
+    def _finish_cloze(self, ok):
+        """挖空题不写进题库，也不改题库正确率；只在这里给反馈。"""
+        question = self.current
+        if ok:
+            self.correct += 1
+        else:
+            self.wrong += 1
+
+        lines = ["✓ 答对了" if ok else "✗ 差一点，横线上是「%s」" % question["answer"]]
+        where = f"第 {question['page']} 页" if question.get("page") else "原文"
+        lines.append(f"原文位置：{where}")
+        if not ok:
+            lines.append("去「知识点检索」搜这个词，可以看到完整段落和前后文，"
+                         "比断章取义地背一句更有用。")
+        lines.append("（挖空题不计入题库正确率，算的是这一轮的命中数）")
         self._set_feedback("\n".join(lines))
 
         self.mode = "judging"

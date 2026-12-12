@@ -33,6 +33,9 @@ SEARCH_TOP_K = 5
 # 单次练习默认题量
 QUIZ_SIZE = 5
 
+# 每天打算复习多少条（只看进度条用，不会硬性限制你多复习）
+DAILY_GOAL = 20
+
 
 def ai_ready():
     """AI 功能是否可用。"""

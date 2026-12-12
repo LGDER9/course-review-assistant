@@ -658,6 +658,29 @@ def apply_review(kp_id, grade):
     return interval, ease, due
 
 
+def streak(textbook_id):
+    """
+    连续学习了几天。今天还没开始复习也不算断——从昨天往前数，
+    这样早上打开程序时不会看到「连续 0 天」被打击一下。
+    """
+    from datetime import date, timedelta
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT substr(r.created_at, 1, 10) AS day FROM review r"
+            " JOIN knowledge_point k ON k.id = r.kp_id"
+            " WHERE k.textbook_id = ? ORDER BY day DESC", (textbook_id,)
+        ).fetchall()
+    days = {row["day"] for row in rows}
+    today = date.today()
+    cursor = today if today.isoformat() in days else today - timedelta(days=1)
+    count = 0
+    while cursor.isoformat() in days:
+        count += 1
+        cursor -= timedelta(days=1)
+    return count
+
+
 def reviewed_today(textbook_id):
     """今天已经复习过多少条（去重到知识点）。"""
     with get_conn() as conn:
