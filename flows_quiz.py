@@ -365,11 +365,12 @@ def wrong_book_flow(book):
         print("错题本是空的，说明最近没做错题，或者还没做过题。")
         pause()
         return
-    print(f"最近仍做错的题共 {len(rows)} 道：\n")
+    print(f"还没攻克的题共 {len(rows)} 道（连续答对两次才移出）：\n")
     for index, row in enumerate(rows, start=1):
         print(f"{index}. [{row['chapter'] or '未分章'}] {row['question']}")
         print(f"   你的答案：{row['user_answer']}")
         print(f"   正确答案：{row['answer']}")
+        print("   状态：" + ("上次答对，再对一次就移出" if row["last_ok"] else "上次答错"))
         if row["explanation"]:
             print(f"   解析：{row['explanation']}")
         print()

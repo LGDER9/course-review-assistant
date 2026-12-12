@@ -219,8 +219,7 @@ def extract_docx(path):
     提取 Word（.docx）正文。返回 (文本, 提示信息)。
 
     .docx 本质是个 zip，正文在 word/document.xml，只用标准库就能读，
-    不用额外装 python-docx。样式名以 Heading 开头的段落当成小标题，
-    前后各留一个空行，切分时才能识别成章节。
+    不用额外装 python-docx。每个段落之间留空行，切分时一段就是一条候选。
     """
     import zipfile
     import xml.etree.ElementTree as ET
@@ -239,15 +238,12 @@ def extract_docx(path):
         text = "".join(node.text or "" for node in paragraph.iter(f"{ns}t")).strip()
         if not text:
             continue
-        style = paragraph.find(f"{ns}pPr/{ns}pStyle")
-        style_name = (style.get(f"{ns}val") if style is not None else "") or ""
-        style_name = style_name.replace(" ", "").lower()
-        is_heading = style_name.startswith("heading") or style_name.startswith("标题")
-        blocks.append(f"\n{text}\n" if is_heading else text)
+        blocks.append(text)   # 段落之间靠 join 的空行分隔，章节标题交给 detect_chapter
 
     if not blocks:
         return "", "Word 里没有提取到文字，可能是空的或者全是图片"
-    return "\n".join(blocks), f"成功提取 {len(blocks)} 段文字"
+    # 必须用空行分隔：切分知识点是按空行分段的，只给单换行会把整篇 Word 粘成一条
+    return "\n\n".join(blocks), f"成功提取 {len(blocks)} 段文字"
 
 
 def extract_any(path):

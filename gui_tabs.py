@@ -702,6 +702,7 @@ class QuizTab(ttk.Frame):
         self.correct = 0
         self.current = None
         self.mode = "idle"        # idle / answering / judging / done
+        self.round_kind = "quiz"  # quiz / cloze，收尾时话术不一样
 
         top = tk.Frame(self, bg=BG)
         top.pack(fill="x", padx=24, pady=(16, 4))
@@ -739,7 +740,7 @@ class QuizTab(ttk.Frame):
 
         self.question_label = tk.Label(card, text="选好章节和题数，点「开始自测」。",
                                        font=("Microsoft YaHei UI", 15), bg=CARD, fg=INK,
-                                       wraplength=900, justify="left", anchor="w")
+                                       wraplength=980, justify="left", anchor="w")
         self.question_label.pack(fill="x", padx=26, pady=(22, 10))
 
         self.options_frame = tk.Frame(card, bg=CARD)
@@ -892,6 +893,7 @@ class QuizTab(ttk.Frame):
         size = min(size, available)
 
         self.questions = list(db.random_exercises(book["id"], limit=size, chapter=chapter))
+        self.round_kind = "quiz"
         self.position = 0
         self.correct = 0
         self.wrong = 0
@@ -921,6 +923,7 @@ class QuizTab(ttk.Frame):
             return
 
         self.questions = items
+        self.round_kind = "cloze"
         self.position = 0
         self.correct = 0
         self.wrong = 0
@@ -937,7 +940,9 @@ class QuizTab(ttk.Frame):
             wrong = getattr(self, "wrong", 0)
             summary = (f"本次得分：{self.correct}/{len(self.questions)}　"
                        f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%")
-            if wrong:
+            if self.round_kind == "cloze":
+                summary += "\n\n挖空练的是原文里的术语，不计入题库正确率，也不会改动复习计划。"
+            elif wrong:
                 summary += "\n\n错题对应的原文已经放回明天的复习队列，明天会自动出现。"
             else:
                 summary += "\n\n全对，没有错题需要回流。"

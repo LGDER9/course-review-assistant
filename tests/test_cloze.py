@@ -43,6 +43,22 @@ class MakeTest(DemoDataTest):
         self.assertEqual(cloze._pick_term(point["content"]), "")
         self.assertIsNone(cloze.make(point))
 
+    def test_repeated_term_is_blanked_everywhere(self):
+        # 同一个词出现两次时，后一次不能把答案露出来
+        point = {"id": 1, "chapter": "第1章", "page_no": 1,
+                 "content": "顺序表是线性表的一种。顺序表支持按下标随机访问，这一点和链表不同。"}
+        item = cloze.make(point)
+        self.assertIsNotNone(item)
+        self.assertNotIn("顺序表", item["question"])
+        self.assertGreaterEqual(item["question"].count(cloze.BLANK), 2)
+        self.assertEqual(item["answer"], "顺序表")
+
+    def test_compound_phrase_is_rejected(self):
+        # 挖掉「顺序表和链表」会留下「的区别是……」，答案不唯一
+        self.assertFalse(cloze._usable("顺序表和链表", "顺序表和链表的区别是常考简答题。"))
+        # 短术语里的「与」「或」不能误伤
+        self.assertTrue(cloze._usable("异或", "异或是一种位运算。"))
+
     def test_short_content_returns_none(self):
         point = {"id": 1, "chapter": "第1章", "page_no": 1, "content": "顺序表很短。"}
         self.assertIsNone(cloze.make(point))
@@ -69,6 +85,15 @@ class CheckTest(unittest.TestCase):
 
     def test_unrelated_word_is_wrong(self):
         self.assertFalse(cloze.check("链表", "顺序表"))
+
+    def test_related_but_different_term_is_wrong(self):
+        # 「数组」和「顺序表」在同义词组里，但挖空要的是原文那个词
+        self.assertFalse(cloze.check("数组", "顺序表"))
+
+    def test_only_the_first_two_chars_is_not_enough(self):
+        # 「时间」不能顶「时间复杂度」：只写开头两个字不等于记住了
+        self.assertFalse(cloze.check("时间", "时间复杂度"))
+        self.assertTrue(cloze.check("时间复杂度", "时间复杂度"))
 
 
 class BuildTest(DemoDataTest):

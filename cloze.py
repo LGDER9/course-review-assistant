@@ -11,7 +11,7 @@ cloze.py —— 不用录题也能练：把知识点正文里的术语挖掉
 
 选词用 questions.topic_of()：卡片正面问「顺序表是什么？」时用的就是它，
 所以挖掉的位置和问句指向的是同一个词，不会出现「主语挖了、答案却是别处」。
-判分只做字面比较，但同义词表里认可的说法（下标 / 索引）也算过。
+判分只认原文那个词：写「数组」不算补上「顺序表」，少写一点或写长一点才算过。
 
 注意这是「回忆术语」的练习，不替代题库里的计算题和简答题。
 """
@@ -19,7 +19,6 @@ cloze.py —— 不用录题也能练：把知识点正文里的术语挖掉
 import re
 
 import questions
-import synonyms
 from console import normalize_answer
 
 BLANK = "____"
@@ -43,6 +42,12 @@ def _usable(term, content):
     if len(term) > 12 and not term.isascii():
         return False
     if re.fullmatch(r"[\d\W_]+", term):
+        return False
+    # 「顺序表和链表」「A 与 B 的区别」是被连词拼起来的两样东西，挖掉它没有唯一答案。
+    # 短词不拦：「异或」「逻辑与」本身就是术语。
+    if len(term) > 4 and re.search(r"[和与及或]", term):
+        return False
+    if term.endswith(("的区别", "的比较", "的关系", "的区别是什么")):
         return False
     return term in content
 
@@ -90,11 +95,12 @@ def make(point):
     if not term:
         return None
 
-    index = content.find(term)
-    body = content[:index] + BLANK + content[index + len(term):]
+    # 同一个词在句子里出现两次时，后一次会把答案直接露出来，所以全部挖掉
+    body = content.replace(term, BLANK)
     body = _shorten(body, BLANK)
+    tip = "补上横线处的词：" if body.count(BLANK) == 1 else "补上横线处的词（几处横线是同一个词）："
     return {
-        "question": f"补上横线处的词：\n{body}",
+        "question": f"{tip}\n{body}",
         "answer": term,
         "chapter": point["chapter"] if "chapter" in point.keys() else "",
         "page": point["page_no"] if "page_no" in point.keys() else None,
@@ -135,8 +141,12 @@ def check(user_answer, answer):
         return False
     if typed == target:
         return True
-    # expansions 返回 [(词, 权重), …]，权重用不上
-    if typed in {normalize_answer(word) for word, _weight in synonyms.expansions(answer)}:
+    # 这里不认同义词：挖空问的是「原文这个词」，写「数组」不能算补上「顺序表」。
+    # 同义词表留给检索层用，那边要的是「意思相近也能搜到」，标准不一样。
+    # 少写一点算过，但「时间」不能顶「时间复杂度」——只写开头两个字不算记住
+    if target in typed:
         return True
-    # 「顺序表」「线性表的顺序存储」这类多写几个字的，允许包含关系但不反向
-    return len(typed) >= 2 and (typed in target or target in typed) and min(len(typed), len(target)) >= 2
+    import math
+    if typed in target:
+        return len(typed) >= max(2, math.ceil(len(target) * 0.6))
+    return False

@@ -393,7 +393,7 @@ class WrongBookWindow(tk.Toplevel):
         self.rows = list(db.wrong_book(self.book["id"], limit=100))
         self.count_label.configure(text=f"错题 {len(self.rows)} 道")
         if not self.rows:
-            set_text(self.detail, "错题本还是空的。做错的题会自动进来，答对一次就移出去。")
+            set_text(self.detail, "错题本还是空的。做错的题会自动进来；连续答对两次才算攻克，答对一次会先标成「再对一次就移出」。")
             return
         for row in self.rows:
             self.tree.insert("", "end", values=(
@@ -418,6 +418,10 @@ class WrongBookWindow(tk.Toplevel):
         if row["options"]:
             lines.append("选项：" + row["options"])
         lines += [f"你的答案：{row['user_answer'] or '（空）'}", f"正确答案：{row['answer']}"]
+        if row["last_ok"]:
+            lines.append("状态：上次答对了，再连续答对 1 次就移出错题本")
+        else:
+            lines.append("状态：上次答错，做对后还要再对一次才算攻克")
         if row["explanation"]:
             lines.append(f"解析：{row['explanation']}")
         set_text(self.detail, "\n".join(lines))

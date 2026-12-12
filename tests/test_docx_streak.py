@@ -47,9 +47,16 @@ class DocxTest(unittest.TestCase):
         text, _ = file_parser.extract_any(self._make_docx())
         self.assertIn("第一章 线性表", text)
 
-    def test_paragraphs_are_not_glued_together(self):
+    def test_paragraphs_are_separated_by_blank_line(self):
+        # 切分知识点按空行分段；只用单换行的话整篇 Word 会变成一条知识点
         text, _ = file_parser.extract_any(self._make_docx())
-        self.assertNotIn("数据元素。链表", text)
+        self.assertIn("数据元素。\n\n链表", text)
+
+    def test_splits_into_multiple_points_with_chapter(self):
+        text, _ = file_parser.extract_any(self._make_docx())
+        points = file_parser.split_points(text)
+        self.assertGreaterEqual(len(points), 2)
+        self.assertEqual(points[0][0], "第1章 线性表")
 
     def test_missing_document_xml_is_reported(self):
         tmp = Path(tempfile.mkdtemp(prefix="docx_bad_")) / "坏文件.docx"
@@ -61,6 +68,48 @@ class DocxTest(unittest.TestCase):
 
     def test_suffix_is_supported(self):
         self.assertIn(".docx", file_parser.DOCX_SUFFIXES)
+
+    def test_missing_document_xml_is_reported(self):
+        tmp = Path(tempfile.mkdtemp(prefix="docx_bad_")) / "坏文件.docx"
+        with zipfile.ZipFile(tmp, "w") as package:
+            package.writestr("hello.txt", "not a docx")
+        text, message = file_parser.extract_any(tmp)
+        self.assertEqual(text, "")
+        self.assertIn("不是有效的 Word", message)
+
+    def test_suffix_is_supported(self):
+        self.assertIn(".docx", file_parser.DOCX_SUFFIXES)
+
+    def test_chinese_heading_style_id_is_resolved(self):
+        # 中文版 Word 里「标题 1」的样式 id 常常就是 "1"，得靠 styles.xml 认
+        xml = DOC_XML.replace('<w:pStyle w:val="Heading1"/>', '<w:pStyle w:val="1"/>')
+        styles = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:styleId="1"><w:name w:val="heading 1"/></w:style>
+  <w:style w:styleId="a"><w:name w:val="Normal"/></w:style>
+</w:styles>"""
+        tmp = Path(tempfile.mkdtemp(prefix="docx_style_")) / "中文讲义.docx"
+        with zipfile.ZipFile(tmp, "w") as package:
+            package.writestr("word/document.xml", xml)
+            package.writestr("word/styles.xml", styles)
+        text, _ = file_parser.extract_any(tmp)
+        # 标题前后有空行，正文才不会被粘到章节名后面
+        self.assertIn("第一章 线性表\n\n顺序表", text)
+
+
+
+class DocxImportTest(DemoDataTest):
+    def test_saved_points_land_in_the_right_chapter(self):
+        import flows
+        tmp = Path(tempfile.mkdtemp(prefix="docx_import_")) / "讲义.docx"
+        with zipfile.ZipFile(tmp, "w") as package:
+            package.writestr("word/document.xml", DOC_XML)
+        text, _ = file_parser.extract_any(tmp)
+        points = file_parser.split_points(text)
+        count, skipped = flows._save_points(self.book, points, "讲义.docx")
+        self.assertGreaterEqual(count, 2)
+        chapters = {row["chapter"] for row in db.list_knowledge(self.book_id)}
+        self.assertIn("第1章 线性表", chapters)
 
 
 class StreakTest(DemoDataTest):

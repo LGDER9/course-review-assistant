@@ -468,14 +468,25 @@ def chapter_stats(textbook_id):
 
 
 def wrong_book(textbook_id, limit=20):
-    """错题本：最后一次作答仍然错误的题目。"""
+    """
+    错题本：还没「攻克」的题。
+
+    攻克的标准是**连续答对两次**：只答对一次就移出去，很容易是蒙对的或
+    刚看完答案的短期记忆，第二天再做还是不会。所以最后一次答对、但上一次
+    答错的题仍然留在本子里，标成「再对一次就移出」。
+    """
     with get_conn() as conn:
         return conn.execute(
-            "SELECT e.*, a.user_answer, a.created_at AS last_time FROM exercise e"
-            " JOIN attempt a ON a.id = ("
-            "     SELECT id FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1"
-            " )"
-            " WHERE e.textbook_id = ? AND a.is_correct = 0 ORDER BY a.id DESC LIMIT ?",
+            "SELECT * FROM ("
+            "  SELECT e.*,"
+            "    (SELECT user_answer FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS user_answer,"
+            "    (SELECT created_at FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS last_time,"
+            "    (SELECT is_correct FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS last_ok,"
+            "    (SELECT is_correct FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1 OFFSET 1) AS prev_ok,"
+            "    (SELECT COUNT(*) FROM attempt WHERE exercise_id = e.id) AS tries"
+            "  FROM exercise e WHERE e.textbook_id = ?"
+            ") WHERE last_ok IS NOT NULL AND (last_ok = 0 OR prev_ok = 0)"
+            " ORDER BY last_time DESC LIMIT ?",
             (textbook_id, int(limit)),
         ).fetchall()
 
