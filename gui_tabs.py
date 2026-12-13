@@ -89,7 +89,7 @@ class ReviewTab(ttk.Frame):
         tk.Frame(card, bg=BLUE, width=3).place(x=1, y=1, relheight=1)
 
         inner = tk.Frame(card, bg=CARD)
-        inner.pack(fill="both", expand=True, padx=28, pady=(22, 18))
+        inner.pack(fill="both", expand=True, padx=28, pady=(20, 16))
 
         self.meta_label = tk.Label(inner, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
         self.meta_label.pack(fill="x")
@@ -103,21 +103,21 @@ class ReviewTab(ttk.Frame):
 
         self.prompt_label = tk.Label(inner, text="", font=FONT_HUGE, bg=CARD, fg=INK,
                                      wraplength=900, justify="left", anchor="w")
-        self.prompt_label.pack(fill="x", pady=(12, 16))
+        self.prompt_label.pack(fill="x", pady=(10, 10))
 
-        tk.Frame(inner, height=1, bg=BORDER).pack(fill="x", pady=(0, 14))
+        tk.Frame(inner, height=1, bg=BORDER).pack(fill="x", pady=(0, 10))
 
         tk.Label(inner, text="答案", fg=MUTED, bg=CARD, font=FONT_SMALL,
-                 anchor="w").pack(fill="x", pady=(0, 4))
+                 anchor="w").pack(fill="x", pady=(0, 3))
         answer_wrap = tk.Frame(inner, bg=CARD)
         answer_wrap.pack(fill="both", expand=True)
-        self.answer = read_only_text(answer_wrap, height=8, bg=WASH)
-        self.answer.configure(padx=14, pady=12, spacing1=2, spacing3=4)
+        self.answer = read_only_text(answer_wrap, height=8, bg=WASH, highlightthickness=1)
+        self.answer.configure(padx=14, pady=10, spacing1=2, spacing3=4)
         self.answer.pack(side="left", fill="both", expand=True)
         scroll_pair(answer_wrap, self.answer, bg=WASH)
 
         buttons = tk.Frame(inner, bg=CARD)
-        buttons.pack(fill="x", pady=(18, 0))
+        buttons.pack(fill="x", pady=(14, 0))
 
         self.reveal_btn = ttk.Button(buttons, text="显示答案（空格）", style="Primary.TButton",
                                      command=self.on_space)
@@ -142,7 +142,7 @@ class ReviewTab(ttk.Frame):
         self.skip_btn.pack(side="right")
 
         self.note_label = tk.Label(inner, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
-        self.note_label.pack(fill="x", pady=(12, 0))
+        self.note_label.pack(fill="x", pady=(10, 0))
 
     # ------------------------------------------------
     def refresh(self):

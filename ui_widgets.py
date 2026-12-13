@@ -164,10 +164,17 @@ def scroll_pair(container, widget, bg=CARD):
 
 
 def read_only_text(parent, height=8, bg=CARD, wrap="word", **kw):
-    """只读文本框：平时不能编辑，需要写入时临时打开。"""
+    """只读文本框：平时不能编辑，需要写入时临时打开。
+
+    需要描边时传 highlightthickness=1，颜色默认用 BORDER（淡灰棕），
+    这样白卡上的一块浅色区域有边界，不像“没加载出来”。
+    """
+    hl = kw.pop("highlightthickness", 0)
+    hl_bg = kw.pop("highlightbackground", BORDER)
     widget = tk.Text(
         parent, height=height, wrap=wrap, font=FONT, bg=bg,
-        relief="flat", padx=10, pady=8, highlightthickness=0, **kw
+        relief="flat", padx=10, pady=8,
+        highlightthickness=hl, highlightbackground=hl_bg, highlightcolor=hl_bg, **kw
     )
     widget.configure(state="disabled")
     return widget
