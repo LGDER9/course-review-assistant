@@ -10,6 +10,7 @@ gui_tabs.py —— 图形界面的六个页签
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import app_state
 import bulk_import
 import cloze
 import config
@@ -54,6 +55,7 @@ class ReviewTab(ttk.Frame):
         self.index = 0
         self._book_id = None
         self.staying = False        # True 表示这张已经记过分、停在答案上等翻页
+        self.revealed = False       # 答案有没有展开过：没展开不能打分
         self.undo_stack = []        # 每次打分的旧调度，支持连续撤销几步
 
         head = tk.Frame(self, bg=BG)
@@ -77,9 +79,17 @@ class ReviewTab(ttk.Frame):
         goal_row = tk.Frame(self, bg=BG)
         goal_row.pack(fill="x", padx=24, pady=(2, 0))
         tk.Label(goal_row, text="今日目标", bg=BG, fg=MUTED, font=FONT_SMALL).pack(side="left")
-        self.progress = ttk.Progressbar(goal_row, length=260, mode="determinate",
+        # 目标可改：以前写死在 config 里，想多背几条只能去改代码
+        self.goal_var = tk.StringVar(value=str(app_state.get_daily_goal()))
+        self.goal_box = ttk.Spinbox(goal_row, from_=app_state.DAILY_GOAL_MIN,
+                                    to=app_state.DAILY_GOAL_MAX, width=4,
+                                    textvariable=self.goal_var, command=self._apply_goal)
+        self.goal_box.pack(side="left", padx=(6, 10))
+        self.goal_box.bind("<Return>", lambda _e: self._apply_goal())
+        self.goal_box.bind("<FocusOut>", lambda _e: self._apply_goal())
+        self.progress = ttk.Progressbar(goal_row, length=240, mode="determinate",
                                         style="Thin.Horizontal.TProgressbar")
-        self.progress.pack(side="left", padx=(10, 8))
+        self.progress.pack(side="left", padx=(0, 8))
         self.progress_text = tk.Label(goal_row, text="", bg=BG, fg=MUTED, font=FONT_SMALL)
         self.progress_text.pack(side="left")
 
@@ -175,13 +185,19 @@ class ReviewTab(ttk.Frame):
         tk.Label(box, text=caption, font=FONT_SMALL, bg=BG, fg=MUTED).pack(anchor="w")
         return value
 
+    def _apply_goal(self):
+        """改目标后立刻存盘；乱填（空、字母、超范围）就恢复成当前值，不报错。"""
+        number = app_state.set_daily_goal(self.goal_var.get())
+        self.goal_var.set(str(number))
+        self._update_stat()
+
     def _update_stat(self):
         book = self.app.book
         if not book:
             return
         due = db.count_due(book["id"])
         done = db.reviewed_today(book["id"])
-        goal = max(1, int(getattr(config, "DAILY_GOAL", 20) or 20))
+        goal = app_state.get_daily_goal()
         streak = db.streak(book["id"])
 
         self.due_value.configure(text=str(due))
@@ -227,6 +243,8 @@ class ReviewTab(ttk.Frame):
 
     def _show(self):
         self.staying = False
+        self.revealed = False
+        self.note_label.configure(text="")
         if not self.queue:
             self._empty("今天没有要复习的了。\n可以去「习题练习」做几道题，错的会自动回流到明天。")
             return
@@ -257,6 +275,7 @@ class ReviewTab(ttk.Frame):
         if kp is None:
             return
         self._fill_answer(kp)
+        self.revealed = True
         self.reveal_btn.configure(state="disabled")
         self._enable_grades(True)
         self.forgot_btn.configure(state="disabled")
@@ -289,6 +308,10 @@ class ReviewTab(ttk.Frame):
         kp = self.current()
         if kp is None:
             return
+        # 还没看答案就打不了分：否则按一下 3，这张卡就直接排到几天后了
+        if not stay and not self.revealed:
+            self.note_label.configure(text="先按空格看答案，再给自己打分。")
+            return
         # 打分前先留一份旧调度，手滑点错档位还能退回去（可以连退几步）
         self.undo_stack.append({
             "kp_id": kp["id"], "ease": kp["ease"],
@@ -312,6 +335,7 @@ class ReviewTab(ttk.Frame):
         if stay:
             # 停在答案上，让人对着原文看完再翻页
             self.staying = True
+            self.revealed = True
             self._fill_answer(kp)
             self._set_reveal_button("下一条 ▶（空格）")
             self.reveal_btn.configure(state="normal")
@@ -999,6 +1023,7 @@ class QuizTab(ttk.Frame):
                              bg=CARD, anchor="w").pack(fill="x")
 
         self._set_feedback("写完答案点「提交」，这里会显示批改：命中了哪些要点、漏了什么、得几分。")
+        self.answer_entry.focus_set()
 
     def submit(self):
         if self.mode not in ("answering",) or not self.current:

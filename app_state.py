@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-app_state.py —— 「当前在看哪本书」这件事
+app_state.py —— 当前教材与每日目标
 
-只有一个小状态：当前教材编号，存在 data/state.json 里，下次打开还在同一本书上。
+两个小状态：当前教材编号、每日复习目标，存在 data/state.json 里，下次打开还在同一本书、同一个目标上。
 单独成模块是因为 flows.py 和 main.py 都要用它，放在任一边都会变成循环引用。
 """
 
@@ -17,24 +17,59 @@ BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "data" / "state.json"
 
 current_book_code = None
+daily_goal = None
+
+DAILY_GOAL_MIN = 1
+DAILY_GOAL_MAX = 200
 
 
 # ================================================================ 状态（当前教材）
 def load_state():
-    global current_book_code
+    global current_book_code, daily_goal
     try:
         data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
         current_book_code = data.get("book_code")
+        daily_goal = data.get("daily_goal")
     except Exception:
         current_book_code = None
+        daily_goal = None
 
 
 def save_state():
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(
-        json.dumps({"book_code": current_book_code}, ensure_ascii=False, indent=2),
+        json.dumps({"book_code": current_book_code, "daily_goal": daily_goal},
+                   ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+
+
+def clamp_goal(value):
+    """把界面/配置文件里的目标收进 1..200；不是整数就返回 None，交给调用方兜底。"""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return max(DAILY_GOAL_MIN, min(DAILY_GOAL_MAX, number))
+
+
+def get_daily_goal():
+    """没设过就用 config 里的默认值，设过就用存下来的。"""
+    if daily_goal:
+        return clamp_goal(daily_goal)
+    import config
+    return clamp_goal(getattr(config, "DAILY_GOAL", 20)) or 20
+
+
+def set_daily_goal(value):
+    """改目标并立刻落盘；非法值不写入，返回当前生效值。"""
+    global daily_goal
+    number = clamp_goal(value)
+    if number is None:
+        return get_daily_goal()
+    daily_goal = number
+    save_state()
+    return number
 
 
 def switch_book(book_code):
