@@ -477,15 +477,38 @@ def wrong_book(textbook_id, limit=20):
     """
     with get_conn() as conn:
         return conn.execute(
-            "SELECT * FROM ("
-            "  SELECT e.*,"
-            "    (SELECT user_answer FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS user_answer,"
-            "    (SELECT created_at FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS last_time,"
-            "    (SELECT is_correct FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS last_ok,"
-            "    (SELECT is_correct FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1 OFFSET 1) AS prev_ok,"
-            "    (SELECT COUNT(*) FROM attempt WHERE exercise_id = e.id) AS tries"
-            "  FROM exercise e WHERE e.textbook_id = ?"
-            ") WHERE last_ok IS NOT NULL AND (last_ok = 0 OR prev_ok = 0)"
+            _ATTEMPT_SUMMARY_SQL
+            + ") WHERE last_ok IS NOT NULL AND (last_ok = 0 OR prev_ok = 0)"
+            " ORDER BY last_time DESC LIMIT ?",
+            (textbook_id, int(limit)),
+        ).fetchall()
+
+
+# 每题最近一次 / 上一次的对错和作答内容，错题本和已攻克列表都靠它
+_ATTEMPT_SUMMARY_SQL = (
+    "SELECT * FROM ("
+    "  SELECT e.*,"
+    "    (SELECT user_answer FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS user_answer,"
+    "    (SELECT created_at FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS last_time,"
+    "    (SELECT is_correct FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1) AS last_ok,"
+    "    (SELECT is_correct FROM attempt WHERE exercise_id = e.id ORDER BY id DESC LIMIT 1 OFFSET 1) AS prev_ok,"
+    "    (SELECT COUNT(*) FROM attempt WHERE exercise_id = e.id) AS tries"
+    "  FROM exercise e WHERE e.textbook_id = ?"
+)
+
+
+def wrong_book_mastered(textbook_id, limit=100):
+    """
+    已攻克的题：最近两次都答对。
+
+    从错题本移出去之后，题目本身不该凭空消失——期末想回头看“当时错过哪些、
+    后来怎么答对的”，得有地方查。这里只读历史，不提供“放回错题本”，
+    因为那等于伪造两次答错记录，进度会失真。
+    """
+    with get_conn() as conn:
+        return conn.execute(
+            _ATTEMPT_SUMMARY_SQL
+            + ") WHERE last_ok = 1 AND prev_ok = 1"
             " ORDER BY last_time DESC LIMIT ?",
             (textbook_id, int(limit)),
         ).fetchall()

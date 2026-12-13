@@ -342,7 +342,7 @@ class AddExerciseDialog(tk.Toplevel):
 
 
 class WrongBookWindow(tk.Toplevel):
-    """最后一次作答仍然错的题。"""
+    """错题本：待攻克 / 已攻克两份列表。"""
 
     def __init__(self, master, quiz_tab):
         super().__init__(master)
@@ -350,6 +350,9 @@ class WrongBookWindow(tk.Toplevel):
         self.app = quiz_tab.app
         self.book = self.app.book
         self.rows = []
+        self.pending = []
+        self.mastered = []
+        self.mode = "pending"
         self.title("错题本")
         self.geometry("880x600")
         self.configure(bg=BG)
@@ -360,6 +363,11 @@ class WrongBookWindow(tk.Toplevel):
         self.count_label.pack(side="left")
         tk.Label(top, text="双击一条看答案，或者点「重做这些题」再练一遍",
                  bg=BG, fg=MUTED, font=FONT_SMALL).pack(side="left", padx=10)
+        self.mode_box = ttk.Combobox(top, state="readonly", width=10,
+                                     values=["待攻克", "已攻克"])
+        self.mode_box.current(0)
+        self.mode_box.pack(side="right")
+        self.mode_box.bind("<<ComboboxSelected>>", self._switch_mode)
 
         columns = ("chapter", "qtype", "question", "time")
         self.tree = ttk.Treeview(self, columns=columns, show="headings", height=8)
@@ -387,13 +395,25 @@ class WrongBookWindow(tk.Toplevel):
 
         self.reload()
 
+    def _switch_mode(self, _event=None):
+        self.mode = "mastered" if self.mode_box.get() == "已攻克" else "pending"
+        self.reload()
+
     def reload(self):
         for item in self.tree.get_children():
             self.tree.delete(item)
-        self.rows = list(db.wrong_book(self.book["id"], limit=100))
-        self.count_label.configure(text=f"错题 {len(self.rows)} 道")
+        self.pending = list(db.wrong_book(self.book["id"], limit=100))
+        self.mastered = list(db.wrong_book_mastered(self.book["id"], limit=100))
+        self.rows = self.mastered if self.mode == "mastered" else self.pending
+        self.count_label.configure(
+            text=f"待攻克 {len(self.pending)} 道　·　已攻克 {len(self.mastered)} 道")
         if not self.rows:
-            set_text(self.detail, "错题本还是空的。做错的题会自动进来；连续答对两次才算攻克，答对一次会先标成「再对一次就移出」。")
+            if self.mode == "mastered":
+                set_text(self.detail, "还没有攻克的题。错题连续答对两次之后会移到这里，"
+                                      "以后想回看“当时错在哪、后来怎么答对的”就来这一页。")
+            else:
+                set_text(self.detail, "错题本还是空的。做错的题会自动进来；"
+                                      "连续答对两次才算攻克，答对一次会先标成「再对一次就移出」。")
             return
         for row in self.rows:
             self.tree.insert("", "end", values=(
@@ -418,7 +438,10 @@ class WrongBookWindow(tk.Toplevel):
         if row["options"]:
             lines.append("选项：" + row["options"])
         lines += [f"你的答案：{row['user_answer'] or '（空）'}", f"正确答案：{row['answer']}"]
-        if row["last_ok"]:
+        if self.mode == "mastered":
+            lines.append(f"状态：已攻克（连续答对 2 次，共作答 {row['tries']} 次），"
+                         "保留在这里当历史记录")
+        elif row["last_ok"]:
             lines.append("状态：上次答对了，再连续答对 1 次就移出错题本")
         else:
             lines.append("状态：上次答错，做对后还要再对一次才算攻克")
@@ -428,14 +451,16 @@ class WrongBookWindow(tk.Toplevel):
 
     def redo(self):
         if not self.rows:
-            messagebox.showinfo("没有错题", "错题本是空的，先去做几道。", parent=self)
+            title = "没有已攻克的题" if self.mode == "mastered" else "没有错题"
+            messagebox.showinfo(title, "这一页还是空的，先去做几道。", parent=self)
             return
         self.quiz.questions = list(self.rows)
         self.quiz.position = 0
         self.quiz.correct = 0
         self.quiz.wrong = 0
         self.quiz._show_question()
+        label = "已攻克重做" if self.mode == "mastered" else "错题重做"
         self.quiz.progress_label.configure(
-            text=f"错题重做　第 1 / {len(self.quiz.questions)} 题")
+            text=f"{label}　第 1 / {len(self.quiz.questions)} 题")
         self.destroy()
         self.app.notebook.select(self.quiz)

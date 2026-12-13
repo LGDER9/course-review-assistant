@@ -26,6 +26,9 @@ class WrongBookTest(DemoDataTest):
     def _ids(self):
         return [row["id"] for row in db.wrong_book(self.book_id)]
 
+    def _mastered_ids(self):
+        return [row["id"] for row in db.wrong_book_mastered(self.book_id)]
+
     def test_never_attempted_is_not_in_book(self):
         self.assertNotIn(self.ex_id, self._ids())
 
@@ -49,6 +52,26 @@ class WrongBookTest(DemoDataTest):
         self._answer(True)
         self._answer(True)
         self.assertNotIn(self.ex_id, self._ids())
+
+    def test_cleared_question_shows_up_as_mastered(self):
+        """移出错题本不等于消失：已攻克列表里要能回看这道题。"""
+        for ok in (False, True, True):
+            self._answer(ok)
+        self.assertIn(self.ex_id, self._mastered_ids())
+        row = [r for r in db.wrong_book_mastered(self.book_id) if r["id"] == self.ex_id][0]
+        self.assertEqual(row["tries"], 3)
+        self.assertEqual(row["last_ok"], 1)
+
+    def test_still_mastered_after_third_correct(self):
+        for ok in (False, True, True, True):
+            self._answer(ok)
+        self.assertEqual(self._mastered_ids().count(self.ex_id), 1)
+
+    def test_wrong_after_mastered_leaves_history(self):
+        for ok in (False, True, True, False):
+            self._answer(ok)
+        self.assertNotIn(self.ex_id, self._mastered_ids())
+        self.assertIn(self.ex_id, self._ids())
 
     def test_wrong_again_after_two_correct_comes_back(self):
         for ok in (False, True, True, False):
