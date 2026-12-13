@@ -15,29 +15,94 @@ FONT_BIG = ("Microsoft YaHei UI", 16, "bold")
 FONT_TITLE = ("Microsoft YaHei UI", 11, "bold")
 FONT_HUGE = ("Microsoft YaHei UI", 20, "bold")
 
-# 配色：暖纸底 + 墨绿主色 + 铜色点缀。
-# 不用高饱和的蓝，是因为长时间看复习材料，纯白底 + 亮蓝很刺眼；
-# 暖灰底配低饱和的绿，接近纸质书的观感，截图放到 README 里也不显得“廉价”。
-BG = "#f4f1ea"          # 页面底色：暖纸
-CARD = "#ffffff"        # 卡片
-WASH = "#f8f6f1"        # 卡片里的浅底（答案区、批改区）
-MUTED = "#757a72"       # 次要文字
-BLUE = "#2e5b52"        # 主色：墨绿（变量名沿用 BLUE，改色不用全项目替换）
-RED = "#a64a42"
-GREEN = "#3f6b4f"
-ORANGE = "#a87a34"
+# 配色：三套可选主题，都在这里定义，切主题不用改别的文件。
+# 共同点：白卡片 + 低饱和主色 + 一条主色细线收口，避免大面积深色块压画面。
+PALETTES = {
+    "mist": {
+        "label": "冷白",
+        "BG": "#eef1f4", "CARD": "#ffffff", "WASH": "#f4f6f9",
+        "MUTED": "#6b7280", "BLUE": "#274b6d", "RED": "#a8504a",
+        "GREEN": "#3d6b52", "ORANGE": "#a9782f", "INK": "#191c20",
+        "BORDER": "#e4e7ec", "SOFT": "#eef1f5", "BLUE_DARK": "#1b3d59",
+        "RED_DARK": "#833c37", "ORANGE_DARK": "#825a20", "GREEN_DARK": "#2c523d",
+        "ACCENT_LIGHT": "#e9eff6", "GOLD": "#c07a45",
+        "HEADER": "#ffffff", "HEADER_MUTED": "#6b7280", "HEADER_INK": "#191c20",
+    },
+    "navy": {
+        "label": "夜蓝",
+        "BG": "#e9eef5", "CARD": "#ffffff", "WASH": "#f2f5fa",
+        "MUTED": "#64717f", "BLUE": "#244a75", "RED": "#a14b46",
+        "GREEN": "#356753", "ORANGE": "#a3742c", "INK": "#121922",
+        "BORDER": "#d9e0ea", "SOFT": "#e4ebf4", "BLUE_DARK": "#183453",
+        "RED_DARK": "#7d3834", "ORANGE_DARK": "#7d571f", "GREEN_DARK": "#254c3c",
+        "ACCENT_LIGHT": "#dde8f5", "GOLD": "#b9864a",
+        "HEADER": "#fbfcfe", "HEADER_MUTED": "#64717f", "HEADER_INK": "#121922",
+    },
+    "sand": {
+        "label": "暖砂",
+        "BG": "#f6f2ea", "CARD": "#fffefb", "WASH": "#f7f3ec",
+        "MUTED": "#77706a", "BLUE": "#8a5a3b", "RED": "#a5504a",
+        "GREEN": "#4b6b4f", "ORANGE": "#a8782c", "INK": "#221d18",
+        "BORDER": "#e6ded1", "SOFT": "#efe8dc", "BLUE_DARK": "#6d452c",
+        "RED_DARK": "#813d38", "ORANGE_DARK": "#7e5a20", "GREEN_DARK": "#3a5340",
+        "ACCENT_LIGHT": "#f0e4d6", "GOLD": "#b07d3f",
+        "HEADER": "#fffdf9", "HEADER_MUTED": "#77706a", "HEADER_INK": "#221d18",
+    },
+}
+DEFAULT_PALETTE = "mist"
 
-INK = "#1f2320"         # 正文近黑
-BORDER = "#ded8cb"      # 描边：偏暖的灰
-SOFT = "#ede9e0"        # 浅底
-BLUE_DARK = "#1f403a"
-RED_DARK = "#853a34"
-ORANGE_DARK = "#855d26"
-GREEN_DARK = "#2f523c"
-ACCENT_LIGHT = "#dde9e4"   # 选中行 / 标签底
-GOLD = "#b08a56"           # 铜色，只用在页头细线和极少数强调
-HEADER = "#1c2825"         # 页头深墨绿
-HEADER_MUTED = "#a9bcb4"
+# 当前生效值：模块加载时先套默认主题，之后 use_palette() 会同时改掉
+# ui_widgets / gui / gui_tabs / dialogs 里的同名常量，再重建窗口就换色了。
+_ACTIVE = PALETTES[DEFAULT_PALETTE]
+BG = _ACTIVE["BG"]
+CARD = _ACTIVE["CARD"]
+WASH = _ACTIVE["WASH"]
+MUTED = _ACTIVE["MUTED"]
+BLUE = _ACTIVE["BLUE"]
+RED = _ACTIVE["RED"]
+GREEN = _ACTIVE["GREEN"]
+ORANGE = _ACTIVE["ORANGE"]
+INK = _ACTIVE["INK"]
+BORDER = _ACTIVE["BORDER"]
+SOFT = _ACTIVE["SOFT"]
+BLUE_DARK = _ACTIVE["BLUE_DARK"]
+RED_DARK = _ACTIVE["RED_DARK"]
+ORANGE_DARK = _ACTIVE["ORANGE_DARK"]
+GREEN_DARK = _ACTIVE["GREEN_DARK"]
+ACCENT_LIGHT = _ACTIVE["ACCENT_LIGHT"]
+GOLD = _ACTIVE["GOLD"]
+HEADER = _ACTIVE["HEADER"]
+HEADER_MUTED = _ACTIVE["HEADER_MUTED"]
+HEADER_INK = _ACTIVE["HEADER_INK"]
+
+current_palette = DEFAULT_PALETTE
+
+
+def palette_label(name):
+    return PALETTES.get(name, PALETTES[DEFAULT_PALETTE])["label"]
+
+
+def use_palette(name):
+    """
+    切换主题：把颜色常量写回所有已经 import 过它们的模块。
+
+    各模块用的是 `from ui_widgets import BG`，只改 ui_widgets 自己没用；
+    所以这里遍历已经加载的界面模块，有同名属性就一起改，改完由调用方重建窗口。
+    """
+    global current_palette
+    import sys
+    if name not in PALETTES:
+        name = DEFAULT_PALETTE
+    values = PALETTES[name]
+    for module_name in ("ui_widgets", "gui", "gui_tabs", "dialogs"):
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        for key, value in values.items():
+            if key != "label" and hasattr(module, key):
+                setattr(module, key, value)
+    current_palette = name
+    return name
 
 SUPPORTED = (".txt", ".md", ".pdf", ".pptx", ".docx")
 
@@ -103,22 +168,22 @@ def apply_theme(root):
         style.configure(name, background=color, foreground="white",
                         borderwidth=0, padding=(16, 9), font=FONT)
         style.map(name,
-                  background=[("active", dark), ("disabled", "#eae6dd")],
+                  background=[("active", dark), ("disabled", "#eceff3")],
                   foreground=[("active", "white"), ("disabled", "#b3b7ae")])
 
-    # 页头里的教材下拉框：深底浅字，跟页头融在一起
-    style.configure("Header.TCombobox", fieldbackground="#26332f", background="#26332f",
-                    foreground="#e8eee9", arrowcolor=HEADER_MUTED, bordercolor="#3a4a45",
+    # 页头里的教材下拉框：白底细边，跟页头融在一起
+    style.configure("Header.TCombobox", fieldbackground=WASH, background=WASH,
+                    foreground=INK, arrowcolor=MUTED, bordercolor=BORDER,
                     padding=5, borderwidth=1)
     style.map("Header.TCombobox",
-              background=[("readonly", "#26332f"), ("active", "#2f3f3a")],
-              lightcolor=[("readonly", "#26332f")],
-              darkcolor=[("readonly", "#26332f")],
-              fieldbackground=[("readonly", "#26332f")],
-              foreground=[("readonly", "#e8eee9")],
-              selectbackground=[("readonly", "#26332f")],
-              selectforeground=[("readonly", "#e8eee9")],
-              bordercolor=[("focus", GOLD)])
+              background=[("readonly", WASH), ("active", SOFT)],
+              lightcolor=[("readonly", WASH)],
+              darkcolor=[("readonly", WASH)],
+              fieldbackground=[("readonly", WASH)],
+              foreground=[("readonly", INK)],
+              selectbackground=[("readonly", WASH)],
+              selectforeground=[("readonly", INK)],
+              bordercolor=[("focus", BLUE)])
 
     # 输入框与下拉框：白底、轻微内边距
     style.configure("TEntry", fieldbackground=CARD, padding=6, borderwidth=1,
@@ -142,7 +207,7 @@ def apply_theme(root):
     style.map("Treeview.Heading", background=[("active", SOFT)])
 
     # 进度条：细一点，别抢视线
-    style.configure("Thin.Horizontal.TProgressbar", troughcolor="#e4ded3", background=BLUE,
+    style.configure("Thin.Horizontal.TProgressbar", troughcolor="#e6e9ee", background=BLUE,
                     thickness=7, borderwidth=0, lightcolor=BLUE, darkcolor=BLUE)
     return style
 
@@ -157,7 +222,7 @@ def scroll_pair(container, widget, bg=CARD):
     """
     bar = tk.Scrollbar(container, orient="vertical", command=widget.yview,
                        width=13, bd=0, relief="flat", highlightthickness=0,
-                       troughcolor=bg, bg="#d8d2c5", activebackground="#c4bcab")
+                       troughcolor=bg, bg="#d5dae1", activebackground="#c2c9d2")
     widget.configure(yscrollcommand=bar.set)
     bar.pack(side="right", fill="y")
     return bar

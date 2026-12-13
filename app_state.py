@@ -18,6 +18,7 @@ STATE_FILE = BASE_DIR / "data" / "state.json"
 
 current_book_code = None
 daily_goal = None
+theme = None
 
 DAILY_GOAL_MIN = 1
 DAILY_GOAL_MAX = 200
@@ -25,21 +26,23 @@ DAILY_GOAL_MAX = 200
 
 # ================================================================ 状态（当前教材）
 def load_state():
-    global current_book_code, daily_goal
+    global current_book_code, daily_goal, theme
     try:
         data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
         current_book_code = data.get("book_code")
         daily_goal = data.get("daily_goal")
+        theme = data.get("theme")
     except Exception:
         current_book_code = None
         daily_goal = None
+        theme = None
 
 
 def save_state():
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(
-        json.dumps({"book_code": current_book_code, "daily_goal": daily_goal},
-                   ensure_ascii=False, indent=2),
+        json.dumps({"book_code": current_book_code, "daily_goal": daily_goal,
+                    "theme": theme}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 
@@ -70,6 +73,22 @@ def set_daily_goal(value):
     daily_goal = number
     save_state()
     return number
+
+
+def get_theme():
+    """没选过就用默认主题；名字不认识也退回默认，不要让配色把程序卡住。"""
+    import ui_widgets
+    if theme in ui_widgets.PALETTES:
+        return theme
+    return ui_widgets.DEFAULT_PALETTE
+
+
+def set_theme(name):
+    global theme
+    import ui_widgets
+    theme = name if name in ui_widgets.PALETTES else ui_widgets.DEFAULT_PALETTE
+    save_state()
+    return theme
 
 
 def switch_book(book_code):

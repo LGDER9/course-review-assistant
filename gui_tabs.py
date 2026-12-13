@@ -64,7 +64,7 @@ class ReviewTab(ttk.Frame):
         # 三个数字块：数字大、标签小，比一整行“待复习 X 条 · 已复习 Y 条”更好扫
         stats = tk.Frame(head, bg=BG)
         stats.pack(side="left")
-        self.due_value = self._stat_block(stats, "待复习")
+        self.due_value = self._stat_block(stats, "待复习", color=BLUE)
         self.done_value = self._stat_block(stats, "已复习")
         self.streak_value = self._stat_block(stats, "连续天数")
 
@@ -176,11 +176,11 @@ class ReviewTab(ttk.Frame):
         self.index = 0
         self._show()
 
-    def _stat_block(self, parent, caption):
+    def _stat_block(self, parent, caption, color=INK):
         box = tk.Frame(parent, bg=BG)
         box.pack(side="left", padx=(0, 34))
         value = tk.Label(box, text="0", font=("Microsoft YaHei UI", 19, "bold"),
-                         bg=BG, fg=INK, anchor="w")
+                         bg=BG, fg=color, anchor="w")
         value.pack(anchor="w")
         tk.Label(box, text=caption, font=FONT_SMALL, bg=BG, fg=MUTED).pack(anchor="w")
         return value

@@ -15,11 +15,13 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
+import app_state
 import config
 import db
+import ui_widgets
 from gui_tabs import FocusTab, ImportTab, QuizTab, ReviewTab, SearchTab, StatsTab
 from ui_widgets import (
-    BG, FONT, FONT_SMALL, GOLD, HEADER, HEADER_MUTED, apply_theme,
+    BG, BLUE, FONT, FONT_SMALL, HEADER, HEADER_INK, HEADER_MUTED, INK, apply_theme,
 )
 
 
@@ -31,6 +33,7 @@ class App(tk.Tk):
         self.geometry("1180x800")
         self.minsize(980, 660)
         self.configure(bg=BG)
+        ui_widgets.use_palette(app_state.get_theme())
         apply_theme(self)
         db.init_db()
 
@@ -46,7 +49,7 @@ class App(tk.Tk):
     def _build_header(self):
         bar = tk.Frame(self, bg=HEADER)
         bar.pack(fill="x")
-        tk.Label(bar, text="课程复习助手", bg=HEADER, fg="#ffffff",
+        tk.Label(bar, text="课程复习助手", bg=HEADER, fg=HEADER_INK,
                  font=("Microsoft YaHei UI", 16, "bold")).pack(side="left", padx=24, pady=15)
         tk.Label(bar, text="本地知识库　·　间隔重复　·　离线可用", bg=HEADER, fg=HEADER_MUTED,
                  font=FONT_SMALL).pack(side="left", padx=(0, 10), pady=(7, 0))
@@ -59,8 +62,16 @@ class App(tk.Tk):
         self.book_box.bind("<<ComboboxSelected>>", self._on_book_change)
         tk.Label(bar, text="当前教材", bg=HEADER, fg=HEADER_MUTED, font=FONT).pack(side="right")
 
-        # 一条铜色细线，把深色页头和暖纸底色隔开，比直接切一刀柔和
-        tk.Frame(self, height=2, bg=GOLD).pack(fill="x")
+        self.palette_var = tk.StringVar(value=ui_widgets.palette_label(ui_widgets.current_palette))
+        self.palette_box = ttk.Combobox(bar, textvariable=self.palette_var, state="readonly",
+                                        width=6, font=FONT_SMALL, style="Header.TCombobox",
+                                        values=[item["label"] for item in ui_widgets.PALETTES.values()])
+        self.palette_box.pack(side="right", padx=(10, 6))
+        self.palette_box.bind("<<ComboboxSelected>>", self._on_palette_change)
+        tk.Label(bar, text="配色", bg=HEADER, fg=HEADER_MUTED, font=FONT_SMALL).pack(side="right")
+
+        # 白页头下一条石青细线，给顶部一个收口，不靠深色块压画面
+        tk.Frame(self, height=2, bg=BLUE).pack(fill="x")
 
     def _build_body(self):
         self.notebook = ttk.Notebook(self)
@@ -106,6 +117,25 @@ class App(tk.Tk):
         self.book_box.current(index)
         self.book = self.books[index]
         self.refresh_all()
+
+    def _on_palette_change(self, _event=None):
+        """换配色：存下选择，改模块常量，再把整个界面按新颜色重建一遍。"""
+        label = self.palette_var.get()
+        key = next((k for k, v in ui_widgets.PALETTES.items() if v["label"] == label), None)
+        if not key:
+            return
+        app_state.set_theme(key)
+        ui_widgets.use_palette(key)
+        apply_theme(self)
+        self._rebuild_ui()
+
+    def _rebuild_ui(self):
+        self.configure(bg=BG)
+        for child in list(self.winfo_children()):
+            child.destroy()
+        self._build_header()
+        self._build_body()
+        self.reload_books()
 
     def _on_book_change(self, _event=None):
         index = self.book_box.current()
@@ -182,6 +212,7 @@ def _scale_for_dpi(app):
 
 def run():
     _enable_dpi_awareness()
+    app_state.load_state()          # 上次选的配色、每日目标，打开就生效
     app = App()
     _scale_for_dpi(app)
     app.mainloop()
