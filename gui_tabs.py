@@ -756,6 +756,7 @@ class QuizTab(ttk.Frame):
         self.current = None
         self.mode = "idle"        # idle / answering / judging / done
         self.round_kind = "quiz"  # quiz / cloze，收尾时话术不一样
+        self.skipped = 0         # 主动跳过的题，不计分、不进错题本
 
         top = tk.Frame(self, bg=BG)
         top.pack(fill="x", padx=24, pady=(16, 4))
@@ -809,6 +810,9 @@ class QuizTab(ttk.Frame):
         self.submit_btn = ttk.Button(answer_row, text="提交", style="Primary.TButton",
                                      command=self.submit)
         self.submit_btn.pack(side="left")
+        self.skip_btn = ttk.Button(answer_row, text="跳过", style="Ghost.TButton",
+                                   command=self.skip)
+        self.skip_btn.pack(side="left", padx=(8, 0))
 
         self.judge_frame = tk.Frame(card, bg=CARD)
         self.judge_frame.pack(fill="x", padx=26)
@@ -981,6 +985,7 @@ class QuizTab(ttk.Frame):
         self.position = 0
         self.correct = 0
         self.wrong = 0
+        self.skipped = 0
         self._show_question()
 
     def _show_question(self):
@@ -998,16 +1003,20 @@ class QuizTab(ttk.Frame):
                 summary += "\n\n挖空练的是原文里的术语，不计入题库正确率，也不会改动复习计划。"
             elif wrong:
                 summary += "\n\n错题对应的原文已经放回明天的复习队列，明天会自动出现。"
+            if getattr(self, "skipped", 0):
+                summary += f"\n跳过 {self.skipped} 题：不计分，也不会进错题本。"
             else:
                 summary += "\n\n全对，没有错题需要回流。"
             self._set_feedback(summary)
             self.submit_btn.configure(state="disabled")
+            self.skip_btn.configure(state="disabled")
             self.app.tab_stats.refresh()
             return
 
         self.current = self.questions[self.position]
         self.mode = "answering"
         self.submit_btn.configure(state="normal")
+        self.skip_btn.configure(state="normal")
         self.progress_label.configure(text=f"第 {self.position + 1} / {len(self.questions)} 题")
 
         question = self.current
@@ -1025,6 +1034,14 @@ class QuizTab(ttk.Frame):
         self._set_feedback("写完答案点「提交」，这里会显示批改：命中了哪些要点、漏了什么、得几分。")
         self.answer_entry.focus_set()
 
+    def skip(self):
+        """跳过这题：不计分、不记作答记录，最后汇总里单独报跳过了几题。"""
+        if self.mode != "answering":
+            return
+        self.skipped = getattr(self, "skipped", 0) + 1
+        self.position += 1
+        self._show_question()
+
     def submit(self):
         if self.mode not in ("answering",) or not self.current:
             return
@@ -1038,6 +1055,7 @@ class QuizTab(ttk.Frame):
         if question["qtype"] in ("简答", "论述", "问答"):
             self.mode = "judging"
             self.submit_btn.configure(state="disabled")
+            self.skip_btn.configure(state="disabled")
             result = grading.grade(typed, question["answer"])
             self._set_feedback(
                 f"参考答案：{question['answer']}\n"
@@ -1050,6 +1068,7 @@ class QuizTab(ttk.Frame):
         if question["qtype"] == "计算":
             self.mode = "judging"
             self.submit_btn.configure(state="disabled")
+            self.skip_btn.configure(state="disabled")
             result = mathcheck.compare(question["answer"], typed)
             self._set_feedback(
                 f"参考答案：{question['answer']}\n"
@@ -1154,6 +1173,9 @@ class FocusTab(ttk.Frame):
                  font=FONT, bg=BG, fg=INK).pack(side="left")
         ttk.Button(top, text="导出提纲…", style="Primary.TButton",
                    command=self.export).pack(side="right")
+        self.only_key = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top, text="只看标记重点", variable=self.only_key,
+                        command=self._show).pack(side="right", padx=(0, 10))
 
         body = tk.Frame(self, bg=BG)
         body.pack(fill="both", expand=True, padx=24, pady=(4, 18))
@@ -1206,12 +1228,16 @@ class FocusTab(ttk.Frame):
             return
         chapter = self.tree.item(selection[0], "values")[0]
         ranked = outline.chapter_points(self.app.book["id"], chapter)
+        only_key = bool(self.only_key.get())
+        if only_key:
+            ranked = [item for item in ranked if item[2]["is_key"]]
         box = self.detail
         box.configure(state="normal")
         box.delete("1.0", "end")
 
         if not ranked:
-            box.insert("end", "这一章没有内容。")
+            box.insert("end", "这一章还没有标记重点。\n"
+                              "在「知识点检索」里找到要背的条目，点「标为重点」，回来就能只看这些。")
             box.configure(state="disabled")
             return
 
@@ -1230,7 +1256,10 @@ class FocusTab(ttk.Frame):
 
         key_count = sum(1 for _s, _d, kp in ranked if kp["is_key"])
         box.insert("end", f"{chapter}\n", "head")
-        box.insert("end", f"共 {len(ranked)} 条　·　标了重点 {key_count} 条　·　按重点分从高到低\n", "sub")
+        if only_key:
+            box.insert("end", f"只看标记重点：{len(ranked)} 条　·　按重点分从高到低\n", "sub")
+        else:
+            box.insert("end", f"共 {len(ranked)} 条　·　标了重点 {key_count} 条　·　按重点分从高到低\n", "sub")
 
         for index, (score, signals, kp) in enumerate(ranked, start=1):
             box.insert("end", f"{index:02d}", "num")

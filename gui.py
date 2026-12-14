@@ -44,6 +44,17 @@ class App(tk.Tk):
         self._build_body()
         self.reload_books()
         self._bind_keys()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _on_close(self):
+        """关窗前记一下窗口位置，下次打开不用重新拖。"""
+        try:
+            geo = (f"{self.winfo_width()}x{self.winfo_height()}"
+                   f"+{self.winfo_rootx()}+{self.winfo_rooty()}")
+            app_state.set_window(geo)
+        except Exception:
+            pass
+        self.destroy()
 
     # ------------------------------------------------ 顶部：教材切换
     def _build_header(self):
@@ -210,11 +221,34 @@ def _scale_for_dpi(app):
     app.minsize(min(int(940 * factor), max_w), min(int(640 * factor), max_h))
 
 
+def clamp_geometry(geo, screen_w, screen_h, min_w=900, min_h=600):
+    """把记住的 "宽x高+x+y" 收进当前屏幕；格式不对返回 None。"""
+    import re
+    match = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", str(geo or ""))
+    if not match:
+        return None
+    w, h, x, y = (int(v) for v in match.groups())
+    w = max(min(w, screen_w - 40), min(min_w, screen_w - 40))
+    h = max(min(h, screen_h - 60), min(min_h, screen_h - 60))
+    x = max(0, min(x, screen_w - w))
+    y = max(0, min(y, screen_h - h))
+    return f"{w}x{h}+{x}+{y}"
+
+
+def _restore_window(app):
+    """按上次的大小和位置打开；超出当前屏幕就收回来，别开到屏幕外面。"""
+    geo = clamp_geometry(app_state.get_window(), app.winfo_screenwidth(),
+                         app.winfo_screenheight())
+    if geo:
+        app.geometry(geo)
+
+
 def run():
     _enable_dpi_awareness()
     app_state.load_state()          # 上次选的配色、每日目标，打开就生效
     app = App()
     _scale_for_dpi(app)
+    _restore_window(app)
     app.mainloop()
 
 

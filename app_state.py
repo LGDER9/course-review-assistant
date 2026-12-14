@@ -19,6 +19,7 @@ STATE_FILE = BASE_DIR / "data" / "state.json"
 current_book_code = None
 daily_goal = None
 theme = None
+window = None
 
 DAILY_GOAL_MIN = 1
 DAILY_GOAL_MAX = 200
@@ -26,23 +27,25 @@ DAILY_GOAL_MAX = 200
 
 # ================================================================ 状态（当前教材）
 def load_state():
-    global current_book_code, daily_goal, theme
+    global current_book_code, daily_goal, theme, window
     try:
         data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
         current_book_code = data.get("book_code")
         daily_goal = data.get("daily_goal")
         theme = data.get("theme")
+        window = data.get("window")
     except Exception:
         current_book_code = None
         daily_goal = None
         theme = None
+        window = None
 
 
 def save_state():
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(
         json.dumps({"book_code": current_book_code, "daily_goal": daily_goal,
-                    "theme": theme}, ensure_ascii=False, indent=2),
+                    "theme": theme, "window": window}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
 
@@ -73,6 +76,19 @@ def set_daily_goal(value):
     daily_goal = number
     save_state()
     return number
+
+
+def get_window():
+    """上次关窗时的位置和大小，形如 1180x800+120+80；没记录过就返回空。"""
+    return window
+
+
+def set_window(geometry):
+    global window
+    if not geometry:
+        return
+    window = str(geometry)
+    save_state()
 
 
 def get_theme():
