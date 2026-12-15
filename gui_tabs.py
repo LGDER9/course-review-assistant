@@ -151,7 +151,7 @@ class ReviewTab(ttk.Frame):
             button.state(["disabled"])
             self.grade_buttons.append(button)
 
-        self.skip_btn = ttk.Button(buttons, text="跳过这条", style="Ghost.TButton", command=self.skip)
+        self.skip_btn = ttk.Button(buttons, text="下一题（跳过）", style="TButton", command=self.skip)
         self.skip_btn.pack(side="right")
 
         self.note_label = tk.Label(inner, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
@@ -1316,6 +1316,16 @@ class QuizTab(ttk.Frame):
                    command=lambda: self.judge(True)).pack(side="left", padx=8, pady=4)
         ttk.Button(self.judge_frame, text="改判：错", style="Ghost.TButton",
                    command=lambda: self.judge(False)).pack(side="left", pady=4)
+        # 简答/计算题以前必须先点三选一才出现「下一题」，没想好判对判错就卡在这一步。
+        # 直接给一个出口：按参考判分记下，然后翻页。
+        ttk.Button(self.judge_frame, text="下一题 ▶", style="TButton",
+                   command=lambda: self._judge_and_next(accept)).pack(side="left", padx=(8, 0), pady=4)
+
+    def _judge_and_next(self, accept):
+        if self.mode != "judging":
+            return
+        self.judge(accept)
+        self._next()
 
     def judge(self, ok):
         if self.mode != "judging":
