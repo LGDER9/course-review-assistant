@@ -12,6 +12,7 @@ main.py 只调用这里的函数，不直接拼 SQL，这样代码分层清晰�
     attempt         每次作答记录（用于统计正确率、找薄弱章节）
 """
 
+import random
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
@@ -480,12 +481,51 @@ def random_exercises(textbook_id, limit=5, chapter=None):
         return conn.execute(sql, args).fetchall()
 
 
+def chapter_drill(textbook_id, chapter, size=5):
+    """
+    章节小测选题：先挑这一章里做错过的题，再用没做错的随机补满。
+
+    错题优先是因为"这章正确率低"基本就是被这几道拖下去的；
+    补满是为了凑够题量，不然只有一道错题就变成"小测一题"了。
+    """
+    if chapter == "未分章":
+        # 空章节在库里存的是 ''，直接当筛选条件会被当成「不过滤」
+        rows = [row for row in list_exercises(textbook_id)
+                if not (row["chapter"] or "").strip()]
+    else:
+        rows = list(list_exercises(textbook_id, chapter))
+    if not rows:
+        return []
+    limit = max(1, int(size))
+    wrong_ids = {row["id"] for row in wrong_book(textbook_id, limit=100000)}
+    wrong = [row for row in rows if row["id"] in wrong_ids]
+    rest = [row for row in rows if row["id"] not in wrong_ids]
+    random.shuffle(wrong)
+    random.shuffle(rest)
+    picks = wrong[:limit]
+    if len(picks) < limit:
+        picks += rest[:limit - len(picks)]
+    return picks
+
+
 def delete_exercise(ex_id):
     """删题连作答记录一起删：留着孤立记录会让 7 天趋势和正确率对不上题量。"""
     with get_conn() as conn:
         conn.execute("DELETE FROM attempt WHERE exercise_id = ?", (ex_id,))
         cur = conn.execute("DELETE FROM exercise WHERE id = ?", (ex_id,))
         return cur.rowcount > 0
+
+
+def update_exercise(ex_id, question, answer, chapter="", qtype="简答",
+                    options="", explanation=""):
+    """改题：题干、答案、章节、题型、选项、解析。配图不动，避免编辑一次丢一张图。"""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE exercise SET question = ?, answer = ?, chapter = ?, qtype = ?,"
+            " options = ?, explanation = ? WHERE id = ?",
+            (question.strip(), answer.strip(), chapter.strip(), qtype,
+             options.strip(), explanation.strip(), ex_id),
+        )
 
 
 def update_exercise_image(ex_id, image):
@@ -527,6 +567,24 @@ def chapter_stats(textbook_id):
             " WHERE e.textbook_id = ? GROUP BY e.chapter ORDER BY e.chapter",
             (textbook_id,),
         ).fetchall()
+
+
+def chapter_overview(textbook_id):
+    """章节清单 + 练习情况：没做过的章节 total 记 0，也要列出来。
+
+    只列做过的章节会让「想练但没开过头」的章节在统计页消失，
+    用户就没法从表格里直接开练。
+    """
+    stats = {row["chapter"] or "": row for row in chapter_stats(textbook_id)}
+    rows = []
+    for item in exercise_chapters(textbook_id):
+        key = item["chapter"] or ""
+        stat = stats.get(key)
+        rows.append({"chapter": key,
+                     "total": stat["total"] if stat else 0,
+                     "correct": stat["correct"] if stat else 0,
+                     "bank": item["cnt"]})
+    return rows
 
 
 def wrong_book(textbook_id, limit=20):

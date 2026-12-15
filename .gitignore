@@ -24,5 +24,6 @@ config_secret.py
 # 编辑器
 .vscode/
 .idea/
-.DS_Storedata/*.csv
+.DS_Store
+data/*.csv
 data/images/

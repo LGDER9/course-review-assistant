@@ -155,6 +155,14 @@ def apply_theme(root):
               foreground=[("disabled", "#f2f6fa")])
 
     # 次要动作：白底描边感（没有边框，用浅灰底区分）
+    # 卡片右上角的小行动按钮：浅蓝底、深蓝字，比纯文字按钮更像“可以点”
+    style.configure("CardAction.TButton", background=ACCENT_LIGHT, foreground=BLUE,
+                    borderwidth=0, padding=(12, 5),
+                    font=("Microsoft YaHei UI", 9, "bold"))
+    style.map("CardAction.TButton",
+              background=[("active", "#dbe6f2"), ("disabled", SOFT)],
+              foreground=[("active", BLUE_DARK), ("disabled", MUTED)])
+
     style.configure("Ghost.TButton", background=CARD, foreground=INK,
                     borderwidth=0, padding=(14, 8), font=FONT)
     style.map("Ghost.TButton",

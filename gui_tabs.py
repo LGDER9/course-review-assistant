@@ -853,6 +853,7 @@ class QuizTab(ttk.Frame):
         self.paper_earned = 0.0  # 模拟卷：已经拿到多少分
         self.paper_started = 0.0 # 模拟卷：开考时间，用来算用时
         self.paper_saved = False # 交卷成绩只记一次
+        self.drill_chapter = ""  # 章节小测：练的是哪一章
 
         top = tk.Frame(self, bg=BG)
         top.pack(fill="x", padx=24, pady=(16, 4))
@@ -1117,6 +1118,32 @@ class QuizTab(ttk.Frame):
         self.skipped = 0
         self._show_question()
 
+    def start_drill(self, chapter, size=5):
+        """从统计页点进来：只练这一章的题，错题优先，不够就随机补。"""
+        book = self.app.book
+        if not book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        questions = db.chapter_drill(book["id"], chapter, size=size)
+        if not questions:
+            messagebox.showinfo(
+                "这一章还没有题",
+                f"「{chapter or '未分章'}」的题库是空的。\n"
+                "可以到「题库…」里补录，或者换一章练。")
+            return
+        self.questions = questions
+        self.round_kind = "drill"
+        self.drill_chapter = chapter or "未分章"
+        self.position = 0
+        self.correct = 0
+        self.wrong = 0
+        self.skipped = 0
+        self._show_question()
+        try:
+            self.app.notebook.select(self)
+        except Exception:
+            pass
+
     def start_cloze(self):
         """没题库也能练：拿知识点正文挖空，让人默写术语。"""
         book = self.app.book
@@ -1158,7 +1185,17 @@ class QuizTab(ttk.Frame):
             self.question_label.configure(text="这一轮做完了。")
             self._show_image("")
             wrong = getattr(self, "wrong", 0)
-            if self.round_kind == "paper":
+            skipped = getattr(self, "skipped", 0)
+            if self.round_kind == "drill":
+                summary = (f"「{self.drill_chapter or '未分章'}」小测："
+                           f"答对 {self.correct} / {len(self.questions)} 题"
+                           f"（{self.correct / max(1, len(self.questions)) * 100:.0f}%）")
+                if wrong:
+                    summary += "\n\n做错的题已经进错题本，对应的原文也放回了明天的复习队列。"
+                    summary += "\n回「学习统计」看看这一章的正确率有没有往上走。"
+                else:
+                    summary += "\n\n全对，这一章可以暂时放心了。"
+            elif self.round_kind == "paper":
                 full = sum(self.paper_scores)
                 seconds = int(max(0, time.monotonic() - self.paper_started)) if self.paper_started else 0
                 summary = (f"模拟卷交卷：{self.paper_earned:g} / {full:g} 分　"
@@ -1169,17 +1206,19 @@ class QuizTab(ttk.Frame):
                     db.add_paper_result(self.app.book["id"], self.paper_earned, full,
                                         self.correct, len(self.questions), seconds)
                     self.paper_saved = True
-                    summary += "\n\n这次成绩已记到「学习统计 → 最近模拟卷」。" 
+                    summary += "\n\n这次成绩已记到「学习统计 → 最近模拟卷」。"
+                if wrong:
+                    summary += "\n\n错题对应的原文已经放回明天的复习队列，明天会自动出现。"
             else:
                 summary = (f"本次得分：{self.correct}/{len(self.questions)}　"
                            f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%")
-            if self.round_kind == "cloze":
-                summary += "\n\n挖空练的是原文里的术语，不计入题库正确率，也不会改动复习计划。"
-            elif wrong:
-                summary += "\n\n错题对应的原文已经放回明天的复习队列，明天会自动出现。"
-            if getattr(self, "skipped", 0):
-                summary += f"\n跳过 {self.skipped} 题：不计分，也不会进错题本。"
-            else:
+                if self.round_kind == "cloze":
+                    summary += "\n\n挖空练的是原文里的术语，不计入题库正确率，也不会改动复习计划。"
+                elif wrong:
+                    summary += "\n\n错题对应的原文已经放回明天的复习队列，明天会自动出现。"
+            if skipped:
+                summary += f"\n跳过 {skipped} 题：不计分，也不会进错题本。"
+            elif not wrong:
                 summary += "\n\n全对，没有错题需要回流。"
             self._set_feedback(summary)
             self.submit_btn.configure(state="disabled")
@@ -1197,6 +1236,9 @@ class QuizTab(ttk.Frame):
             self.progress_label.configure(
                 text=f"模拟卷　第 {self.position + 1} / {len(self.questions)} 题"
                      f"（本题 {worth:g} 分）")
+        elif self.round_kind == "drill":
+            self.progress_label.configure(
+                text=f"章节小测　第 {self.position + 1} / {len(self.questions)} 题")
         else:
             self.progress_label.configure(text=f"第 {self.position + 1} / {len(self.questions)} 题")
 
@@ -1517,8 +1559,14 @@ class StatsTab(ttk.Frame):
         table_card = tk.Frame(bottom, bg=CARD, highlightbackground=BORDER,
                               highlightthickness=1)
         table_card.pack(side="left", fill="both", expand=True)
-        tk.Label(table_card, text="章节正确率（越低越该补，排在上面）", fg=MUTED,
-                 bg=CARD, font=FONT_SMALL).pack(anchor="w", padx=16, pady=(10, 0))
+        head = tk.Frame(table_card, bg=CARD)
+        head.pack(fill="x", padx=16, pady=(10, 0))
+        tk.Label(head, text="章节正确率（越低越该补，排在上面）", fg=MUTED,
+                 bg=CARD, font=FONT_SMALL).pack(side="left")
+        ttk.Button(head, text="练这一章", style="CardAction.TButton",
+                   command=self.drill).pack(side="right")
+        tk.Label(head, text="双击也行", fg=MUTED, bg=CARD,
+                 font=FONT_SMALL).pack(side="right", padx=6)
         self.chapter_empty = tk.Label(table_card, text="", bg=CARD, fg=MUTED,
                                       font=FONT_SMALL, anchor="w", justify="left")
         self.chapter_empty.pack(fill="x", padx=16, pady=(2, 0))
@@ -1535,6 +1583,8 @@ class StatsTab(ttk.Frame):
             self.tree.column(key, width=width, anchor="center" if key != "chapter" else "w")
         self.tree.pack(side="left", fill="both", expand=True, padx=(14, 0), pady=14)
         scroll_pair(table_card, self.tree, bg=CARD)
+        self.tree.tag_configure("idle", foreground=MUTED)
+        self.tree.bind("<Double-1>", lambda _e: self.drill())
 
         paper_card = tk.Frame(bottom, width=404, bg=CARD, highlightbackground=BORDER,
                               highlightthickness=1)
@@ -1584,24 +1634,40 @@ class StatsTab(ttk.Frame):
             text = "未来 7 天没有排定的复习。"
         self.load_label.configure(text=text)
 
-        rows = list(db.chapter_stats(book["id"]))
-        # 做过的排在前面，正确率低的更靠上；没做过题目的章节垫底
+        rows = list(db.chapter_overview(book["id"]))
+        # 做过的排在前面，正确率低的更靠上；还没练过的垫底，但也要列出
         rows.sort(key=lambda row: (0 if row["total"] else 1,
                                    (row["correct"] or 0) / (row["total"] or 1),
                                    row["chapter"] or ""))
         if rows:
             self.chapter_empty.pack_forget()
         else:
-            self.chapter_empty.configure(text="这一册还没有做题记录，做完自测或模拟卷，"
-                                              "这里会按章节列出正确率，最该补的排在最上面。")
+            self.chapter_empty.configure(text="题库还是空的。先到「习题练习 → 加一道」"
+                                              "或「资料导入」抽几道题，这里就会按章节列出来。")
         for row in rows:
             total_q = row["total"] or 0
             right = row["correct"] or 0
-            percent = f"{right / total_q * 100:.0f}%" if total_q else "—"
-            self.tree.insert("", "end", values=(row["chapter"] or "未分章", total_q, right, percent))
+            chapter = row["chapter"] or "未分章"
+            if total_q:
+                self.tree.insert("", "end",
+                                 values=(chapter, total_q, right,
+                                         f"{right / total_q * 100:.0f}%"))
+            else:
+                self.tree.insert("", "end", tags=("idle",),
+                                 values=(chapter, "—", "—", "还没练"))
 
         self._fill_papers(book["id"])
         self._draw_trend()
+
+    def drill(self):
+        """选中哪一章，就针对这一章来 5 道题（错题优先）。"""
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showinfo("先选一章", "在左边表格里点一行，再点「练这一章」。", parent=self)
+            return
+        chapter = self.tree.item(selection[0], "values")[0]
+        chapter = "" if chapter == "未分章" else chapter
+        self.app.tab_quiz.start_drill(chapter, size=5)
 
     def _fill_papers(self, book_id):
         """最近模拟卷：只显示最近 5 次，多了反而看不出趋势。"""

@@ -296,11 +296,13 @@ class AddExerciseDialog(tk.Toplevel):
 
     TYPES = ["简答", "填空", "选择", "判断", "计算"]
 
-    def __init__(self, master, app):
+    def __init__(self, master, app, exercise=None, on_saved=None):
         super().__init__(master)
         self.app = app
         self.book = app.book
-        self.title("录入习题")
+        self.exercise = exercise
+        self.on_saved = on_saved
+        self.title("编辑习题" if exercise else "录入习题")
         self.configure(bg=BG)
         self.resizable(False, False)
         self.transient(master.winfo_toplevel())
@@ -336,13 +338,28 @@ class AddExerciseDialog(tk.Toplevel):
         self.options = ttk.Entry(wrap, font=FONT)
         self.options.pack(fill="x")
 
+        # 答案和解析用多行框：简答题的答案本来就长，单行输入框会把后半截藏起来，
+        # 改题的人看不到自己改的是哪一段。
         tk.Label(wrap, text="答案", bg=BG, font=FONT).pack(anchor="w", pady=(10, 2))
-        self.answer = ttk.Entry(wrap, font=FONT)
+        self.answer = tk.Text(wrap, height=2, width=64, font=FONT, wrap="word",
+                              relief="flat", padx=8, pady=6,
+                              highlightthickness=1, highlightbackground=BORDER)
         self.answer.pack(fill="x")
 
         tk.Label(wrap, text="解析（可留空）", bg=BG, font=FONT).pack(anchor="w", pady=(10, 2))
-        self.explanation = ttk.Entry(wrap, font=FONT)
+        self.explanation = tk.Text(wrap, height=2, width=64, font=FONT, wrap="word",
+                                   relief="flat", padx=8, pady=6,
+                                   highlightthickness=1, highlightbackground=BORDER)
         self.explanation.pack(fill="x")
+
+        if exercise:
+            # 编辑模式：把原题填回去，改完只更新这道题，不会多出一条
+            self.chapter_var.set(exercise["chapter"] or "")
+            self.type_var.set(exercise["qtype"] or "简答")
+            self.question.insert("1.0", exercise["question"] or "")
+            self.options.insert(0, exercise["options"] or "")
+            self.answer.insert("1.0", exercise["answer"] or "")
+            self.explanation.insert("1.0", exercise["explanation"] or "")
 
         buttons = tk.Frame(wrap, bg=BG)
         buttons.pack(fill="x", pady=(14, 0))
@@ -353,21 +370,28 @@ class AddExerciseDialog(tk.Toplevel):
 
     def save(self):
         question = self.question.get("1.0", "end").strip()
-        answer = self.answer.get().strip()
+        answer = self.answer.get("1.0", "end").strip()
         if not question or not answer:
             messagebox.showwarning("还没填完", "题干和答案都得有。", parent=self)
             return
-        db.add_exercise(
-            self.book["id"], question, answer,
+        payload = dict(
             chapter=self.chapter_var.get().strip(),
             qtype=self.type_var.get(),
             options=self.options.get().strip(),
-            explanation=self.explanation.get().strip(),
+            explanation=self.explanation.get("1.0", "end").strip(),
         )
+        if self.exercise:
+            db.update_exercise(self.exercise["id"], question, answer, **payload)
+            tip = "改好了。配图没动，作答记录和错题状态也都保留。"
+        else:
+            db.add_exercise(self.book["id"], question, answer, **payload)
+            tip = "这道题已经进题库，可以直接抽到它了。"
         self.app.tab_quiz.refresh()
         self.app.tab_stats.refresh()
-        messagebox.showinfo("已保存", "这道题已经进题库，可以直接抽到它了。", parent=self)
+        messagebox.showinfo("已保存", tip, parent=self)
         self.destroy()
+        if self.on_saved:
+            self.on_saved()
 
 
 class WrongBookWindow(tk.Toplevel):
@@ -468,6 +492,14 @@ class WrongBookWindow(tk.Toplevel):
             return None
         index = self.tree.index(selection[0])
         return self.rows[index] if index < len(self.rows) else None
+
+    def _selected(self):
+        rows = []
+        for item in self.tree.selection():
+            index = self.tree.index(item)
+            if index < len(self.rows):
+                rows.append(self.rows[index])
+        return rows
 
     def _show(self, _event=None):
         row = self._current()
@@ -571,7 +603,8 @@ class BankWindow(tk.Toplevel):
         self.count_label.pack(side="right")
 
         columns = ("chapter", "qtype", "question", "image")
-        self.tree = ttk.Treeview(self, columns=columns, show="headings", height=9)
+        self.tree = ttk.Treeview(self, columns=columns, show="headings", height=9,
+                                  selectmode="extended")
         for key, title, width in (
             ("chapter", "章节", 170),
             ("qtype", "题型", 70),
@@ -589,13 +622,15 @@ class BankWindow(tk.Toplevel):
 
         buttons = tk.Frame(self, bg=BG)
         buttons.pack(fill="x", padx=14, pady=(0, 12))
+        ttk.Button(buttons, text="编辑…", style="Ghost.TButton",
+                   command=self.edit).pack(side="left")
         ttk.Button(buttons, text="改章节…", style="Ghost.TButton",
-                   command=self.edit_chapter).pack(side="left")
-        ttk.Button(buttons, text="删除这道题", style="Ghost.TButton",
-                   command=self.delete).pack(side="left", padx=8)
+                   command=self.edit_chapter).pack(side="left", padx=8)
+        ttk.Button(buttons, text="删除选中", style="Ghost.TButton",
+                   command=self.delete).pack(side="left")
         ttk.Button(buttons, text="关闭", style="Primary.TButton",
                    command=self.destroy).pack(side="right")
-        tk.Label(buttons, text="改章节用来收拾切歪的标题；删除会连作答记录一起清掉，不能撤销。",
+        tk.Label(buttons, text="按住 Ctrl / Shift 可以多选；删除会连作答记录一起清掉，不能撤销。",
                  bg=BG, fg=MUTED, font=FONT_SMALL).pack(side="left", padx=10)
 
         self.reload()
@@ -656,6 +691,12 @@ class BankWindow(tk.Toplevel):
             lines.append("配图：有（做题时显示在题干下面）")
         set_text(self.detail, "\n".join(lines))
 
+    def edit(self):
+        row = self._current()
+        if not row:
+            return
+        AddExerciseDialog(self, self.app, exercise=row, on_saved=self.reload)
+
     def edit_chapter(self):
         row = self._current()
         if not row:
@@ -671,15 +712,19 @@ class BankWindow(tk.Toplevel):
             self.quiz.refresh()
 
     def delete(self):
-        row = self._current()
-        if not row:
+        picks = self._selected()
+        if not picks:
             return
+        if len(picks) == 1:
+            detail = f"确定删掉这道题？\n\n{picks[0]['question'][:80]}"
+        else:
+            detail = f"确定删掉选中的 {len(picks)} 道题？"
         if not messagebox.askyesno(
-                "删除这道题",
-                f"确定删掉这道题？\n\n{row['question'][:80]}\n\n"
-                "它的作答记录和错题历史也会一起删掉，不能撤销。", parent=self):
+                "删除题目",
+                detail + "\n\n作答记录和错题历史也会一起删掉，不能撤销。", parent=self):
             return
-        db.delete_exercise(row["id"])
+        for row in picks:
+            db.delete_exercise(row["id"])
         self.reload()
         if hasattr(self.quiz, "refresh"):
             self.quiz.refresh()
