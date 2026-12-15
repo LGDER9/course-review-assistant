@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 import _bootstrap  # noqa: F401
+import db
 import paper
 import support
 
@@ -116,6 +117,30 @@ class ScoreListTest(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual(paper.score_list({"total": 0, "per_score": 0, "last_score": 0}), [])
+
+
+class PaperResultTest(support.DemoDataTest):
+    """模拟卷成绩：按时间倒序取、字段原样存回来。"""
+
+    def test_newest_first(self):
+        db.add_paper_result(self.book_id, 60, 100, 6, 10, 300)
+        db.add_paper_result(self.book_id, 85, 100, 9, 10, 240)
+        rows = db.paper_results(self.book_id)
+        self.assertEqual([row["earned"] for row in rows], [85, 60])
+        self.assertEqual(rows[0]["correct"], 9)
+        self.assertEqual(rows[0]["seconds"], 240)
+
+    def test_limit(self):
+        for index in range(7):
+            db.add_paper_result(self.book_id, index, 100, index, 10, 60)
+        self.assertEqual(len(db.paper_results(self.book_id, limit=5)), 5)
+
+    def test_other_book_not_mixed(self):
+        db.add_paper_result(self.book_id, 70, 100, 7, 10, 60)
+        db.add_paper_result(self.book_id + 99, 90, 100, 9, 10, 60)
+        rows = db.paper_results(self.book_id)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["earned"], 70)
 
 
 class PaperImageTest(support.TempDBTest):

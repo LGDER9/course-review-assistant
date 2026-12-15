@@ -7,6 +7,7 @@ gui_tabs.py —— 图形界面的六个页签
 两边共用同一套数据层与弹窗，互相之间不 import，避免绕成环。
 """
 
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -850,6 +851,8 @@ class QuizTab(ttk.Frame):
         self.skipped = 0         # 主动跳过的题，不计分、不进错题本
         self.paper_scores = []   # 模拟卷：每题几分
         self.paper_earned = 0.0  # 模拟卷：已经拿到多少分
+        self.paper_started = 0.0 # 模拟卷：开考时间，用来算用时
+        self.paper_saved = False # 交卷成绩只记一次
 
         top = tk.Frame(self, bg=BG)
         top.pack(fill="x", padx=24, pady=(16, 4))
@@ -1106,6 +1109,8 @@ class QuizTab(ttk.Frame):
         self.round_kind = "paper"
         self.paper_scores = paper.score_list(dict(data, total=len(questions)))
         self.paper_earned = 0.0
+        self.paper_started = time.monotonic()
+        self.paper_saved = False
         self.position = 0
         self.correct = 0
         self.wrong = 0
@@ -1155,9 +1160,16 @@ class QuizTab(ttk.Frame):
             wrong = getattr(self, "wrong", 0)
             if self.round_kind == "paper":
                 full = sum(self.paper_scores)
+                seconds = int(max(0, time.monotonic() - self.paper_started)) if self.paper_started else 0
                 summary = (f"模拟卷交卷：{self.paper_earned:g} / {full:g} 分　"
                            f"答对 {self.correct} / {len(self.questions)} 题"
-                           f"（正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%）")
+                           f"（正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%）"
+                           f"　用时 {seconds // 60} 分 {seconds % 60} 秒")
+                if self.app.book and not self.paper_saved:
+                    db.add_paper_result(self.app.book["id"], self.paper_earned, full,
+                                        self.correct, len(self.questions), seconds)
+                    self.paper_saved = True
+                    summary += "\n\n这次成绩已记到「学习统计 → 最近模拟卷」。" 
             else:
                 summary = (f"本次得分：{self.correct}/{len(self.questions)}　"
                            f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%")
@@ -1494,25 +1506,57 @@ class StatsTab(ttk.Frame):
         trend_card.pack(fill="x", padx=24, pady=(10, 0))
         tk.Label(trend_card, text="近 7 天复习量", fg=MUTED, bg=CARD,
                  font=FONT_SMALL).pack(anchor="w", padx=16, pady=(10, 0))
-        self.trend = tk.Canvas(trend_card, height=104, bg=CARD, highlightthickness=0)
+        self.trend = tk.Canvas(trend_card, height=88, bg=CARD, highlightthickness=0)
         self.trend.pack(fill="x", padx=10, pady=(2, 8))
         self.trend.bind("<Configure>", lambda _e: self._draw_trend())
 
-        table_card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
-        table_card.pack(fill="both", expand=True, padx=24, pady=(12, 18))
+        # 下半区左右分栏：左边章节正确率（主），右边最近模拟卷
+        bottom = tk.Frame(self, bg=BG)
+        bottom.pack(fill="both", expand=True, padx=24, pady=(12, 18))
+
+        table_card = tk.Frame(bottom, bg=CARD, highlightbackground=BORDER,
+                              highlightthickness=1)
+        table_card.pack(side="left", fill="both", expand=True)
+        tk.Label(table_card, text="章节正确率（越低越该补，排在上面）", fg=MUTED,
+                 bg=CARD, font=FONT_SMALL).pack(anchor="w", padx=16, pady=(10, 0))
+        self.chapter_empty = tk.Label(table_card, text="", bg=CARD, fg=MUTED,
+                                      font=FONT_SMALL, anchor="w", justify="left")
+        self.chapter_empty.pack(fill="x", padx=16, pady=(2, 0))
 
         columns = ("chapter", "total", "correct", "rate")
-        self.tree = ttk.Treeview(table_card, columns=columns, show="headings", height=12)
+        self.tree = ttk.Treeview(table_card, columns=columns, show="headings", height=8)
         for key, title, width in (
-            ("chapter", "章节", 320),
-            ("total", "做题数", 90),
-            ("correct", "正确", 90),
-            ("rate", "正确率", 100),
+            ("chapter", "章节", 260),
+            ("total", "做题数", 80),
+            ("correct", "正确", 70),
+            ("rate", "正确率", 80),
         ):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="center" if key != "chapter" else "w")
         self.tree.pack(side="left", fill="both", expand=True, padx=(14, 0), pady=14)
         scroll_pair(table_card, self.tree, bg=CARD)
+
+        paper_card = tk.Frame(bottom, width=404, bg=CARD, highlightbackground=BORDER,
+                              highlightthickness=1)
+        paper_card.pack(side="left", fill="y", padx=(12, 0))
+        paper_card.pack_propagate(False)
+        tk.Label(paper_card, text="最近模拟卷", fg=MUTED, bg=CARD,
+                 font=FONT_SMALL).pack(anchor="w", padx=14, pady=(10, 0))
+        paper_columns = ("time", "score", "right", "duration")
+        self.paper_tree = ttk.Treeview(paper_card, columns=paper_columns,
+                                       show="headings", height=6)
+        for key, title, width in (
+            ("time", "时间", 128),
+            ("score", "得分", 78),
+            ("right", "答对", 68),
+            ("duration", "用时", 86),
+        ):
+            self.paper_tree.heading(key, text=title)
+            self.paper_tree.column(key, width=width, anchor="center")
+        self.paper_tree.pack(fill="x", padx=12, pady=(4, 6))
+        self.paper_empty = tk.Label(paper_card, text="", bg=CARD, fg=MUTED,
+                                    font=FONT_SMALL, wraplength=360, justify="left")
+        self.paper_empty.pack(anchor="w", fill="x", padx=14, pady=(0, 8))
 
     def refresh(self):
         book = self.app.book
@@ -1540,13 +1584,45 @@ class StatsTab(ttk.Frame):
             text = "未来 7 天没有排定的复习。"
         self.load_label.configure(text=text)
 
-        for row in db.chapter_stats(book["id"]):
+        rows = list(db.chapter_stats(book["id"]))
+        # 做过的排在前面，正确率低的更靠上；没做过题目的章节垫底
+        rows.sort(key=lambda row: (0 if row["total"] else 1,
+                                   (row["correct"] or 0) / (row["total"] or 1),
+                                   row["chapter"] or ""))
+        if rows:
+            self.chapter_empty.pack_forget()
+        else:
+            self.chapter_empty.configure(text="这一册还没有做题记录，做完自测或模拟卷，"
+                                              "这里会按章节列出正确率，最该补的排在最上面。")
+        for row in rows:
             total_q = row["total"] or 0
             right = row["correct"] or 0
             percent = f"{right / total_q * 100:.0f}%" if total_q else "—"
             self.tree.insert("", "end", values=(row["chapter"] or "未分章", total_q, right, percent))
 
+        self._fill_papers(book["id"])
         self._draw_trend()
+
+    def _fill_papers(self, book_id):
+        """最近模拟卷：只显示最近 5 次，多了反而看不出趋势。"""
+        for row in self.paper_tree.get_children():
+            self.paper_tree.delete(row)
+        rows = db.paper_results(book_id, limit=5)
+        for row in rows:
+            seconds = int(row["seconds"] or 0)
+            self.paper_tree.insert("", "end", values=(
+                (row["created_at"] or "")[:16],
+                f"{row['earned']:g} / {row['full']:g}",
+                f"{row['correct']} / {row['total']}",
+                f"{seconds // 60} 分 {seconds % 60} 秒",
+            ))
+        if rows:
+            self.paper_empty.configure(
+                text=f"共 {len(rows)} 次记录（最多显示 5 次）。做完模拟卷会自动记在这里。")
+        else:
+            self.paper_empty.configure(
+                text="还没做过模拟卷。习题页 →「出模拟卷…」→ 预览窗里点「按这套卷子开考」，"
+                     "交卷后成绩会记在这里。")
 
     def _draw_trend(self):
         """用 Canvas 手画七根柱子，不引入任何画图库。"""

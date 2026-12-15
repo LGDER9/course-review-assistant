@@ -108,8 +108,20 @@ CREATE TABLE IF NOT EXISTS attempt (
     FOREIGN KEY (exercise_id) REFERENCES exercise(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS paper_result (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    textbook_id INTEGER NOT NULL,
+    created_at  TEXT NOT NULL,
+    earned      REAL DEFAULT 0,
+    full        REAL DEFAULT 100,
+    correct     INTEGER DEFAULT 0,
+    total       INTEGER DEFAULT 0,
+    seconds     INTEGER DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_kp_book ON knowledge_point(textbook_id);
 CREATE INDEX IF NOT EXISTS idx_ex_book ON exercise(textbook_id);
+CREATE INDEX IF NOT EXISTS idx_paper_book ON paper_result(textbook_id);
 """
 
 
@@ -208,6 +220,26 @@ def delete_textbook(book_code):
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM textbook WHERE book_code = ?", (book_code.strip(),))
         return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------- 模拟卷成绩
+def add_paper_result(textbook_id, earned, full, correct, total, seconds):
+    """记一次模拟卷成绩：分数、对几题、用了多久。统计页按时间倒序展示。"""
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO paper_result (textbook_id, created_at, earned, full,"
+            " correct, total, seconds) VALUES (?,?,?,?,?,?,?)",
+            (textbook_id, now(), float(earned), float(full), int(correct),
+             int(total), int(seconds)),
+        )
+
+
+def paper_results(textbook_id, limit=10):
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT * FROM paper_result WHERE textbook_id = ?"
+            " ORDER BY id DESC LIMIT ?", (textbook_id, int(limit)),
+        ).fetchall()
 
 
 # ---------------------------------------------------------------- 知识点
