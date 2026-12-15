@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""paper.py 的用例：最大余数分配、库存不足的提示、满分凑成 100、卷面顺序。"""
+"""paper.py 的用例：最大余数分配、库存不足的提示、满分凑成 100、卷面顺序、题图导出。"""
 
 import unittest
+from pathlib import Path
 
 import _bootstrap  # noqa: F401
 import paper
@@ -100,6 +101,62 @@ class GenerateTest(support.DemoDataTest):
         text = paper.to_markdown(result, "DS-001", "数据结构（C 语言版）")
         self.assertIn("## 参考答案与解析", text)
         self.assertIn("满分：100 分", text)
+
+
+class PaperImageTest(support.TempDBTest):
+    """模拟卷导出题图：Markdown 插链接、纯文本写占位、图片改名防重。"""
+
+    def setUp(self):
+        super().setUp()
+        self.img_dir = self.tmpdir / "images"
+        self.img_dir.mkdir()
+        (self.img_dir / "page_1.png").write_bytes(b"fake-png")
+
+    def _paper(self, image="images/page_1.png"):
+        row = {"id": 1, "question": "如图，求加速度。", "options": "", "answer": "a = g(sinθ-μcosθ)",
+               "explanation": "", "image": image, "qtype": "计算", "chapter": "第2章"}
+        return {"sections": [("计算", [row])], "notes": [], "total": 1,
+                "per_score": 100.0, "last_score": 100.0, "full_score": 100}
+
+    def test_markdown_links_copied_image(self):
+        out = self.tmpdir / "卷子.md"
+        saved, count = paper.export_paper(out, self._paper(), "PH-101", "大学物理")
+        text = Path(saved).read_text(encoding="utf-8")
+        self.assertEqual(count, 1)
+        self.assertIn("![配图](卷子_图片/01_page_1.png)", text)
+        self.assertTrue((self.tmpdir / "卷子_图片" / "01_page_1.png").exists())
+
+    def test_text_uses_placeholder(self):
+        out = self.tmpdir / "卷子.txt"
+        saved, count = paper.export_paper(out, self._paper(), "PH-101", "大学物理")
+        text = Path(saved).read_text(encoding="utf-8")
+        self.assertEqual(count, 1)
+        self.assertIn("[配图：卷子_图片/01_page_1.png]", text)
+        self.assertNotIn("![配图]", text)
+
+    def test_no_image_means_no_folder(self):
+        out = self.tmpdir / "空卷.md"
+        _saved, count = paper.export_paper(out, self._paper(image=""), "PH-101", "大学物理")
+        self.assertEqual(count, 0)
+        self.assertFalse((self.tmpdir / "空卷_图片").exists())
+
+    def test_missing_file_is_skipped(self):
+        out = self.tmpdir / "缺图.md"
+        _saved, count = paper.export_paper(out, self._paper(image="images/none.png"),
+                                           "PH-101", "大学物理")
+        self.assertEqual(count, 0)
+
+    def test_same_basename_does_not_overwrite(self):
+        (self.img_dir / "page_2.png").write_bytes(b"second")
+        first = {"id": 1, "question": "q1", "options": "", "answer": "a1", "explanation": "",
+                 "image": "images/page_1.png", "qtype": "计算", "chapter": ""}
+        second = dict(first, id=2, image="images/page_2.png")
+        data = {"sections": [("计算", [first, second])], "notes": [], "total": 2,
+                "per_score": 50.0, "last_score": 50.0, "full_score": 100}
+        _saved, count = paper.export_paper(self.tmpdir / "两题.md", data, "PH-101", "大学物理")
+        self.assertEqual(count, 2)
+        names = sorted(p.name for p in (self.tmpdir / "两题_图片").iterdir())
+        self.assertEqual(names, ["01_page_1.png", "02_page_2.png"])
 
 
 if __name__ == "__main__":

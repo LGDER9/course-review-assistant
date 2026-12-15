@@ -130,11 +130,13 @@ def paper_flow(book):
     save = ask("\n保存成 Markdown 好打印？（回车保存，输入 n 不保存）：")
     if save not in ("n", "N", "no"):
         minutes = max(30, result["total"] * 6)
-        content = paper.to_markdown(result, book["book_code"], book["book_name"],
-                                    chapter=chapter, minutes=minutes)
         out_path = BASE_DIR / "data" / paper.default_filename(book["book_code"])
-        out_path.write_text(content, encoding="utf-8")
-        print(f"已保存：{out_path}")
+        saved, images = paper.export_paper(
+            out_path, result, book["book_code"], book["book_name"],
+            chapter=chapter, minutes=minutes)
+        print(f"已保存：{saved}")
+        if images:
+            print(f"　 {images} 张题图放在：{saved.parent / (saved.stem + '_图片')}")
     pause()
 
 

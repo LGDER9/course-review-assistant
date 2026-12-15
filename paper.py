@@ -14,7 +14,9 @@ paper.py —— 模拟卷生成
 """
 
 import random
+import shutil
 from datetime import datetime
+from pathlib import Path
 
 import db
 
@@ -135,7 +137,8 @@ def title_of(exercise):
     return exercise + ("" if exercise.endswith("题") else "题")
 
 
-def to_markdown(paper, book_code, book_name, chapter=None, minutes=None):
+def to_markdown(paper, book_code, book_name, chapter=None, minutes=None,
+                image_links=None):
     """把卷子渲染成 Markdown，题卷和答案分两页，方便直接打印。"""
     today = datetime.now().strftime("%Y-%m-%d")
     lines = []
@@ -166,6 +169,9 @@ def to_markdown(paper, book_code, book_name, chapter=None, minutes=None):
         lines.append("")
         for exercise in picks:
             lines.append(f"**{number}.** {exercise['question']}")
+            if image_links and exercise["image"] in image_links:
+                lines.append("")
+                lines.append(f"![配图]({image_links[exercise['image']]})")
             if exercise["options"]:
                 lines.append("")
                 for option in exercise["options"].replace("；", "\n").splitlines():
@@ -192,7 +198,7 @@ def to_markdown(paper, book_code, book_name, chapter=None, minutes=None):
     return "\n".join(lines)
 
 
-def to_text(paper, book_code, book_name, chapter=None):
+def to_text(paper, book_code, book_name, chapter=None, image_links=None):
     """命令行版用的纯文本卷子，不带 Markdown 符号。"""
     lines = [f"模拟卷 · {book_name}（{book_code}）"]
     if chapter:
@@ -213,6 +219,8 @@ def to_text(paper, book_code, book_name, chapter=None):
         lines.append(f"{mark}、{title_of(qtype)}（共 {len(picks)} 题）")
         for exercise in picks:
             lines.append(f"  {number}. {exercise['question']}")
+            if image_links and exercise["image"] in image_links:
+                lines.append(f"     [配图：{image_links[exercise['image']]}]")
             if exercise["options"]:
                 lines.append(f"     选项：{exercise['options']}")
             number += 1
@@ -233,3 +241,46 @@ def to_text(paper, book_code, book_name, chapter=None):
 def default_filename(book_code):
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
     return f"模拟卷_{book_code}_{stamp}.md"
+
+def copy_images(data, target_dir, folder="图片"):
+    """
+    把卷子里用到的题图拷到 target_dir/folder 下，返回 ({题库里的相对路径: 卷子里的相对链接}, 张数)。
+
+    改名成 01_xxx.png：不同课件的整页图都叫 page_3.png，同名会互相盖掉。
+    Markdown 里用相对链接，把 .md 和图片文件夹一起打包发给同学也能看图。
+    """
+    target = Path(target_dir) / folder
+    links = {}
+    index = 0
+    for _qtype, picks in data["sections"]:
+        for exercise in picks:
+            rel = (exercise["image"] or "").strip()
+            if not rel or rel in links:
+                continue
+            source = Path(db.DB_PATH).parent / rel
+            if not source.exists():
+                continue
+            target.mkdir(parents=True, exist_ok=True)
+            index += 1
+            name = f"{index:02d}_{source.name}"
+            shutil.copy2(source, target / name)
+            links[rel] = f"{folder}/{name}"
+    return links, len(links)
+
+
+def export_paper(path, data, book_code, book_name, chapter=None, minutes=None):
+    """
+    存成 .md 或 .txt。卷子里有题图就顺手拷一份到旁边的「<文件名>_图片」文件夹，
+    Markdown 里插 ![](图片/01_page_3.png)，纯文本里写 [配图：…]。
+    返回 (路径, 拷了几张图)。
+    """
+    path = Path(path)
+    links, count = copy_images(data, path.parent, folder=f"{path.stem}_图片")
+    if path.suffix.lower() == ".txt":
+        content = to_text(data, book_code, book_name, chapter=chapter,
+                          image_links=links or None)
+    else:
+        content = to_markdown(data, book_code, book_name, chapter=chapter,
+                              minutes=minutes, image_links=links or None)
+    path.write_text(content, encoding="utf-8")
+    return path, count

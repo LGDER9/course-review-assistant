@@ -163,9 +163,17 @@ class PaperWindow(tk.Toplevel):
         self.geometry("880x720")
         self.configure(bg=BG)
 
+        self.data = data
+        self.chapter = chapter
         minutes = max(20, round(data["total"] * 6 / 5) * 5)
+        self.minutes = minutes
         self.content = paper.to_markdown(data, book["book_code"], book["book_name"],
                                          chapter=chapter, minutes=minutes)
+        self.image_count = sum(1 for _q, picks in data["sections"] for e in picks
+                               if e["image"])
+        if self.image_count:
+            self.content += (f"\n\n> 这套卷子里有 {self.image_count} 道题带配图，"
+                             "保存后会放在旁边的图片文件夹里，Markdown 打开就能看到。")
 
         body = tk.Frame(self, bg=BG)
         body.pack(fill="both", expand=True, padx=12, pady=10)
@@ -199,8 +207,13 @@ class PaperWindow(tk.Toplevel):
         )
         if not path:
             return
-        Path(path).write_text(self.content, encoding="utf-8")
-        messagebox.showinfo("已保存", f"已保存到：\n{path}", parent=self)
+        saved, count = paper.export_paper(
+            path, self.data, self.book["book_code"], self.book["book_name"],
+            chapter=self.chapter, minutes=self.minutes)
+        note = f"已保存到：\n{saved}"
+        if count:
+            note += f"\n\n{count} 张题图已放到：{saved.parent / (saved.stem + '_图片')}"
+        messagebox.showinfo("已保存", note, parent=self)
 
 
 class EditPointDialog(tk.Toplevel):
@@ -382,9 +395,18 @@ class WrongBookWindow(tk.Toplevel):
         self.tree.pack(fill="both", expand=False, padx=14, pady=6)
         self.tree.bind("<<TreeviewSelect>>", self._show)
 
-        self.detail = read_only_text(self, height=9, bg=CARD)
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        self.detail = read_only_text(body, height=9, bg=CARD)
         self.detail.configure(highlightthickness=1, highlightbackground=BORDER)
-        self.detail.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        self.detail.pack(side="left", fill="both", expand=True)
+        self.image_label = tk.Label(body, bg=CARD, fg=MUTED, font=FONT_SMALL,
+                                    text="", cursor="hand2",
+                                    highlightthickness=1, highlightbackground=BORDER)
+        self.image_label.pack(side="right", fill="y", padx=(8, 0))
+        self.image_label.bind("<Button-1>", lambda _e: self._open_image())
+        self._image_path = None
+        self._image_ref = None
 
         buttons = tk.Frame(self, bg=BG)
         buttons.pack(fill="x", padx=14, pady=(0, 12))
@@ -407,6 +429,7 @@ class WrongBookWindow(tk.Toplevel):
         self.rows = self.mastered if self.mode == "mastered" else self.pending
         self.count_label.configure(
             text=f"待攻克 {len(self.pending)} 道　·　已攻克 {len(self.mastered)} 道")
+        self._show_image(None)
         if not self.rows:
             if self.mode == "mastered":
                 set_text(self.detail, "还没有攻克的题。错题连续答对两次之后会移到这里，"
@@ -448,6 +471,40 @@ class WrongBookWindow(tk.Toplevel):
         if row["explanation"]:
             lines.append(f"解析：{row['explanation']}")
         set_text(self.detail, "\n".join(lines))
+        self._show_image(row["image"])
+
+    def _show_image(self, rel_path):
+        """错题配图放在详情右边，点一下看原图；没有图就把那一栏收起来。"""
+        self._image_path = None
+        self._image_ref = None
+        self.image_label.configure(image="", text="", width=0)
+        self.image_label.pack_forget()
+        if not rel_path:
+            return
+        path = Path(db.DB_PATH).parent / rel_path
+        if not path.exists():
+            return
+        try:
+            from PIL import Image, ImageTk
+            image = Image.open(path)
+            image.thumbnail((300, 240))
+            photo = ImageTk.PhotoImage(image)
+        except Exception:
+            return
+        self._image_path = path
+        self._image_ref = photo
+        self.image_label.configure(image=photo, text="点图看大图", compound="top",
+                                   width=310)
+        self.image_label.pack(side="right", fill="y", padx=(8, 0))
+
+    def _open_image(self):
+        if not self._image_path:
+            return
+        try:
+            import os
+            os.startfile(str(self._image_path))
+        except Exception:
+            pass
 
     def redo(self):
         if not self.rows:
