@@ -15,7 +15,7 @@ from support import DemoDataTest, TempDBTest
 
 FINE_TAGS = {questions.TAG_DEF, questions.TAG_LIST, questions.TAG_COMPARE,
              questions.TAG_COMPLEX, questions.TAG_FEATURE, questions.TAG_STEP,
-             questions.TAG_USE, questions.TAG_MISC}
+             questions.TAG_USE, questions.TAG_MISC, questions.TAG_CODE}
 
 
 class QuestionRulesTest(unittest.TestCase):
@@ -84,6 +84,33 @@ class QuestionRulesTest(unittest.TestCase):
         question = questions.question_of("图的遍历分为深度优先遍历 DFS 和广度优先遍历 BFS。")
         self.assertNotIn(" D", question)
         self.assertNotIn(" B", question)
+
+    def test_code_line_is_not_cut_mid_token(self):
+        # 旧版把 "#例如 x = 3.14 print(type(x))" 切成 "#例如 x = 3.14 p"
+        text = '#例如 x = 3.14 print(type(x)) x = ”3.14” print(type(x))'
+        result = questions.analyze(text)
+        self.assertEqual(result["question"], "这段代码在做什么？")
+        self.assertEqual(result["tag"], questions.TAG_CODE)
+        self.assertNotIn("#", result["question"])
+
+    def test_section_number_is_stripped(self):
+        text = "1.2.1 Python 解释器的安装访问 Python 官方网站，下载安装包。"
+        question = questions.question_of(text)
+        self.assertNotIn("1.2.1", question)
+        self.assertIn("解释器", question)
+
+    def test_term_after_chenwei(self):
+        # 「A 称为 B」里 B 才是术语，不能把前面一长串修饰语当主语
+        text = "在程序运行过程中值不能改变的数据对象称为常量（constant）。"
+        self.assertEqual(questions.question_of(text), "常量是什么？")
+
+    def test_unclosed_bracket_subject(self):
+        text = "命名规范（PEP 8）：变量/函数用小写字母加下划线。"
+        self.assertEqual(questions.question_of(text), "命名规范是什么？")
+
+    def test_compare_drops_count_words(self):
+        text = "元组和列表有几点重要的区别：列表元素可以改变，元组不可以。"
+        self.assertEqual(questions.question_of(text), "元组和列表有什么区别？")
 
     def test_topic_is_short(self):
         self.assertEqual(questions.topic_of("顺序表是用一段地址连续的存储单元存储数据元素。"), "顺序表")

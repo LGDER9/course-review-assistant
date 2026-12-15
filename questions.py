@@ -26,6 +26,7 @@ TAG_FEATURE = "特点"
 TAG_STEP = "过程"
 TAG_USE = "用途"
 TAG_MISC = "要点"
+TAG_CODE = "代码"
 
 CN_NUM = "一二三四五六七八九十两\\d"
 
@@ -51,6 +52,48 @@ def _first_sentence(text):
     return re.split(r"[。？！]", text, maxsplit=1)[0].strip()
 
 
+WEAK_SUBJECTS = {"主讲", "课程介绍", "目录", "大纲", "本章", "总结", "前言",
+                 "概述", "补充", "练习", "习题", "试一试"}
+
+
+def _strip_leading(text):
+    """去掉 PPT 带出来的编号和项目符号：1.2.1 / 1． / （1） / 第1章。"""
+    head = re.sub(r"^[#＃•·\-—*]+\s*", "", (text or "").strip())
+    head = re.sub(r"^第[一二三四五六七八九十百\d]+[章节讲部分]\s*", "", head)
+    head = re.sub(r"^[（(]\s*\d+\s*[）)]\s*", "", head)
+    numbered = re.match(r"^\d+(?:[.．]\d+)*(?:[.．、）)]|\s)\s*", head)
+    if numbered:
+        rest = head[numbered.end():]
+        # 「3 + 4j」这种以数字开头的式子不能被当成编号剥掉
+        if rest and rest[0] not in "+-*/=×÷":
+            head = rest
+    head = re.sub(r"^(例如|例|比如|试一试|练习|习题|例题)[:：]?\s*", "", head)
+    return head.strip()
+
+
+def _title(text, limit=20):
+    """取一个像标题的短句；找不到自然边界就返回空，宁可问得笼统也别切半句。"""
+    line = (text or "").strip().splitlines()[0] if text else ""
+    line = _strip_leading(line)
+    line = re.split(r"[。！？；;]", line)[0].strip()
+    for sep in ("：", ":"):
+        index = line.find(sep)
+        if 2 <= index <= 18:
+            line = line[:index].strip()
+            break
+    if len(line) > limit:
+        cut = -1
+        for sep in ("，", ",", "、", " "):
+            index = line.find(sep, 8)
+            if 8 <= index <= limit:
+                cut = index
+                break
+        if cut < 0:
+            return ""
+        line = line[:cut]
+    return _clean_subject(line)
+
+
 def _cut_before(text, words):
     """返回最早出现的分界词之前的部分；英文单词不切半。"""
     positions = [text.find(word) for word in words if text.find(word) > 0]
@@ -62,8 +105,45 @@ def _cut_before(text, words):
     return text[:index]
 
 
+def _looks_like_code(text):
+    """代码段和 >>> 交互记录不该被当成一句中文陈述去切主语。"""
+    body = (text or "").strip()
+    if not body:
+        return False
+    if body.startswith(">>>") or "print(" in body or ">>>" in body:
+        return True
+    if re.search(r"\b(def|class|import|return|for|while)\s+", body):
+        return True
+    visible = [ch for ch in body if not ch.isspace()]
+    if visible:
+        ascii_ratio = sum(1 for ch in visible if ch.isascii()) / len(visible)
+        if ascii_ratio >= 0.6 and re.search(r"[=(){}\[\]]", body):
+            return True
+    return False
+
+
+def _good_subject(subject, limit=20):
+    """挡住「Python 原生支持复数在电脑上查」这类半句陈述。"""
+    if not subject or len(subject) > limit:
+        return False
+    if re.search(r"[，,。；;：:]", subject):
+        return False
+    if subject.endswith(("在", "把", "将", "为", "是", "的", "和", "与", "及")):
+        return False
+    if re.search(r"在[^，。；]{0,10}(上|中|里|时|后|前)", subject):
+        return False
+    return True
+
+
 def _clean_subject(raw):
-    head = (raw or "").strip(" 　，、。：:；;“”\"'（）()")
+    head = (raw or "").strip(" 　，、。：:；;“”\"'（）()#＃")
+    head = _strip_leading(head)
+    # 括号只开没关：多半是「命名规范（PEP 8」这种被截断的，切在括号前
+    for left, right in (("（", "）"), ("(", ")")):
+        if head.count(left) > head.count(right):
+            head = head[: head.rfind(left)].strip()
+    # 「元组和列表有几点重要的区别」→ 去掉「有几点重要」
+    head = re.sub(r"有[一二三四五六七八九十两几\d]+(点|个|种|项)?(重要|主要)?的?$", "", head)
     changed = True
     while changed:
         changed = False
@@ -71,9 +151,6 @@ def _clean_subject(raw):
             if head.endswith(word) and len(head) > len(word) + 1:
                 head = head[: -len(word)].strip(" 　，、")
                 changed = True
-    if len(head) > 22:
-        point = head.rfind("、", 0, 22)
-        head = head[:point] if point > 6 else head[:18]
     return head.strip(" 　，、。：:")
 
 
@@ -98,6 +175,10 @@ def analyze(content):
     first = _first_sentence(text)
     head = text[:60]
 
+    # 0 代码段：问「这段代码在做什么」，别从 print( 中间切出半截主语
+    if _looks_like_code(text):
+        return _card("这段代码", "在做什么？", TAG_CODE)
+
     # 0 顿号开头的并列项：「冒泡、简单选择、直接插入三种排序……」
     if re.match(r"^[^，。：]{2,12}、[^，。：]{2,12}、", first) and re.search(rf"[{CN_NUM}]+\s*种", first):
         return _card("这几种排序", "的时间复杂度和稳定性如何？", TAG_COMPLEX)
@@ -118,35 +199,47 @@ def analyze(content):
         subject = _clean_subject(_cut_before(first, ("：", ":", "有：")) or first[:14])
         return _card(subject, "有哪些？", TAG_LIST)
 
-    # 3 冒号后给解释：「用数组实现队列时会出现假溢出：……」
+    # 3 定义句：先认「A 称为 B」，术语是 B 而不是前面那串修饰语
+    renamed = re.match(r"^.{1,40}?(称为|又称|简称)([^，。；：:]{2,16})", first)
+    if renamed:
+        subject = _clean_subject(renamed.group(2))
+        if _good_subject(subject, 18):
+            return _card(subject, "是什么？", TAG_DEF)
+
+    # 4 定义句：X 是 / 指 / 即（「指针」里的「指」不算，「即使」不算）
+    definition = re.match(r"^(.{1,24}?)(是指|指的是|是|指(?!针))", first)
+    if definition:
+        subject = _clean_subject(definition.group(1))
+        # 主语里带逗号或括号，说明切到的是句子后半截，不是术语，别硬当定义题
+        if _good_subject(subject, 20) and not subject.endswith(CLAUSE_HINTS):
+            return _card(subject, "是什么？", TAG_DEF)
+
+    appositive = re.match(r"^([^，,。；：:]{2,20})即(?!使)([^，,。；：:]{2,20})", first)
+    if appositive:
+        subject = _clean_subject(appositive.group(1))
+        if _good_subject(subject, 20):
+            return _card(subject, "是什么？", TAG_DEF)
+
+    # 5 冒号后给解释：「用数组实现队列时会出现假溢出：……」
     colon = min([i for i in (first.find("："), first.find(":")) if i > 0], default=-1)
     if colon > 0:
         subject = _clean_subject(first[:colon])
-        if subject:
+        if subject not in WEAK_SUBJECTS and _good_subject(subject, 20):
             tail = "是怎么回事？" if any(w in subject for w in CLAUSE_HINTS) else "是什么？"
             return _card(subject, tail, TAG_DEF)
 
-    # 4 定义句：X 是 / 指 / 称为（「指针」里的「指」不算）
-    definition = re.match(r"^(.{1,24}?)(是指|指的是|是|指(?!针)|称为|又称|简称)", first)
-    if definition:
-        subject = _clean_subject(definition.group(1))
-        # 主语里带逗号，说明切到的是句子后半截，不是术语，别硬当定义题
-        if subject and "，" not in subject and len(subject) <= 20 \
-                and not subject.endswith(CLAUSE_HINTS):
-            return _card(subject, "是什么？", TAG_DEF)
-
-    # 5 讲实现方式：「X 通过 / 采用 / 利用……」
+    # 6 讲实现方式：「X 通过 / 采用 / 利用……」
     how = re.match(r"^(.{1,16}?)(通过|利用|采用|借助)", first)
     if how:
         subject = _clean_subject(how.group(1))
         if subject:
             return _card(subject, "是怎么实现的？", TAG_STEP)
 
-    # 6 用途（排在复杂度前面：「Dijkstra 算法用于求最短路径」是用途题）
+    # 7 用途（排在复杂度前面：「Dijkstra 算法用于求最短路径」是用途题）
     if re.search(r"(应用|用于|用途|用来)", first):
         return _card(_subject(first), "用来做什么？", TAG_USE)
 
-    # 7 复杂度 / 查找长度
+    # 8 复杂度 / 查找长度
     if re.search(r"(时间复杂度|空间复杂度)", text):
         subject = _subject(first)
         if "稳定性" in head:
@@ -155,16 +248,19 @@ def analyze(content):
             return _card(subject, "的平均查找长度是多少？", TAG_COMPLEX)
         return _card(subject, "的时间复杂度是多少？", TAG_COMPLEX)
 
-    # 8 特点 / 性质
+    # 9 特点 / 性质
     if re.search(r"(特点|性质|特征|特性)", head):
         return _card(_subject(first), "有哪些特点？", TAG_FEATURE)
 
-    # 9 做法 / 步骤
+    # 10 做法 / 步骤
     if re.search(r"(步骤|过程|方法|思想|构造)", head):
         return _card(_subject(first), "是怎么做的？", TAG_STEP)
 
-    # 10 兜底：认不出结构，就让人把这条复述一遍
-    return _card(_subject(first) or text[:14], "——这条你能说清吗？", TAG_MISC)
+    # 11 兜底：认不出结构就用标题问，别把前 14 个字硬切出来当主语
+    title = _title(first)
+    if title and title not in WEAK_SUBJECTS and _good_subject(title, 22):
+        return _card(f"「{title}」这段", "在说什么？", TAG_MISC)
+    return _card("这段内容", "在说什么？", TAG_MISC)
 
 
 def question_of(content):
