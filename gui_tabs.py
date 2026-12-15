@@ -580,7 +580,7 @@ class ImportTab(ttk.Frame):
             side="left", padx=(8, 0))
         ttk.Button(ex_bar, text="从 PPT 抽例题入题库…", style="Ghost.TButton",
                    command=self.import_slide_exercises).pack(side="left", padx=(10, 8))
-        tk.Label(ex_bar, text="带题号且有「解 / 答」才抽；图取不到就截整页。",
+        tk.Label(ex_bar, text="有答案或代码示例才抽；改错题连代码一起搬；图取不到就截整页。",
                  fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left")
 
         data_bar = tk.Frame(self, bg=BG)
@@ -726,8 +726,12 @@ class ImportTab(ttk.Frame):
         if result["duplicate"]:
             self._log(f"  跳过 {result['duplicate']} 道：题库里已经有同样的题")
         if result["no_answer"]:
-            self._log(f"  跳过 {result['no_answer']} 道：只有题目没写答案（答案是空的没法判分），"
+            self._log(f"  跳过 {result['no_answer']} 道：没题干或没写答案（空答案没法判分），"
                       "想留的话可以用「录入习题…」自己补答案")
+            if result.get("skipped"):
+                pages = "、".join(result["skipped"][:6])
+                more = " 等" if len(result["skipped"]) > 6 else ""
+                self._log(f"    没抽成的是：{pages}{more}")
         if result["with_image"]:
             note = f"，其中 {result['with_image']} 道带图"
             if result["rendered_pages"]:

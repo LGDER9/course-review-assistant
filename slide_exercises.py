@@ -16,14 +16,32 @@ import db
 # 题号：例1 / 例题 3 / 练习二 / 习题 5 / 思考题 / 课堂练习 / 课后作业
 _START = re.compile(
     r"^\s*[【\[]?\s*(?:例题?|练习|习题|思考题?|课堂练习|课后练习|课后作业|作业)"
-    r"\s*[0-9０-９一二三四五六七八九十]*\s*[】\]]?\s*[．.、:：]?\s*"
+    r"\s*[0-9０-９一二三四五六七八九十]*"
+    r"(?:\s*[-—–－.．]\s*[0-9０-９]+)*"
+    r"\s*[】\]]?\s*[．.、:：]?\s*"
 )
 # 「例如」「例子」「例题集」这种不是题
 _NOT_START = re.compile(r"^\s*例如|^\s*例子|例题集|习题课")
-_ANSWER = re.compile(r"^\s*[【\[]?\s*(?:解析|分析|证明|答案|解答|解|答)\s*[】\]]?\s*[．.、:：]?\s*")
+_ANSWER = re.compile(
+    r"^\s*[【\[]?\s*(?:解析|分析|证明|答案|解答|解|答|思路|算法|修正)"
+    r"\s*[】\]]?\s*[．.、:：]?\s*"
+)
 _OPTION = re.compile(r"^\s*[（(]?([A-Da-d])[）)]?\s*[．.、:：]\s*")
-_CALC = re.compile(r"求|计算|复杂度|证明|推导|解方程|多少|几")
+_CALC = re.compile(r"求|计算|复杂度|证明|推导|解方程|多少")
 _ENDS_QUESTION = re.compile(r"[？?]\s*$")
+
+# 代码行：有赋值、print、import、for/if，或者行首注释。PPT 里代码常常没有「解：」。
+_CODE = re.compile(
+    r"^\s*(?:>>>|#|"
+    r"(?:from\s+\w+\s+import|import\s+\w+|def\s+\w+|class\s+\w+|"
+    r"for\s+.+\s+in\s+.+|while\s+.+|if\s+.+|elif\s+.+|else\s*:|"
+    r"print\s*\(|return\b|break\b|continue\b|"
+    r"[A-Za-z_]\w*\s*(?:,\s*[A-Za-z_]\w*\s*)*=[^=]|"
+    r"[A-Za-z_]\w*\s*[-+*/%]?=[^=]))"
+)
+# 这些词说明代码是题目本身（改错、填空），不是答案
+_CODE_IS_PROBLEM = re.compile(r"改正|改错|错误|填空|补全|下列程序|以下程序|运行结果|写出输出|程序的输出")
+_PLACEHOLDER = re.compile(r"[？?]|这里加入代码|这里添加|添加你的代码|填入|____|＿＿")
 
 
 def read_slides(path, start=None, end=None):
@@ -44,7 +62,7 @@ def read_slides(path, start=None, end=None):
         if end and index > end:
             continue
         lines = []
-        for shape in slide.shapes:
+        for shape in _walk_shapes(slide.shapes):
             if shape.has_text_frame:
                 for para in shape.text_frame.paragraphs:
                     text = "".join(run.text for run in para.runs).strip()
@@ -71,7 +89,7 @@ def _split_marker(text):
 def _qtype(question, options):
     if options:
         return "选择"
-    if "____" in question or "＿＿" in question or re.search(r"[（(]\s*[）)]", question):
+    if re.search(r"_{3,}|＿{3,}|[（(][ \u3000]+[）)]|填空", question):
         return "填空"
     if _CALC.search(question):
         return "计算"
@@ -86,17 +104,29 @@ def _split_inline_answer(text):
     return text[:match.start()].strip(" 。；;"), text[match.end():].strip()
 
 
+def _answer_match(line):
+    """答案标记允许写成「# 修正：」「// 解：」。"""
+    candidate = re.sub(r"^\s*(?:#|//)\s*", "", line)
+    return candidate, _ANSWER.match(candidate)
+
+
 def find_exercises(slides):
     """
     slides 是 read_slides 的返回。返回
     [{page, label, question, answer, options, qtype, has_answer}, ...]
 
-    一道题的边界：下一个题号行、或者本页结束。答案从「解 / 答 / 解析」那行开始。
+    一道题的边界：下一个题号行、或者本页结束。
+    答案不只认「解 / 答 / 解析」：PPT 里的代码常常直接跟在题干后面，没有标记，
+    所以第一行代码（赋值、print、import、for/if）也当答案起点。
+    改错题、填空题的代码属于题目本身，靠「改正 / 填空 / ？」这些信号挡住。
     """
     found = []
     for page, lines in slides:
         current = None
         answer_lines = []
+        answer_started = False
+        # 这一页只要有「？」「这里加入代码」这类占位，代码就是题目，不是答案
+        page_has_placeholder = any(_PLACEHOLDER.search(raw) for raw in lines)
         for raw in lines:
             line = raw.strip()
             if not line:
@@ -112,40 +142,110 @@ def find_exercises(slides):
                 current = {"page": page, "label": label or "例题",
                            "stem": [stem_part] if stem_part else []}
                 answer_lines = [inline_answer] if inline_answer else []
+                answer_started = bool(inline_answer)
                 continue
 
             if current is None:
                 continue
 
-            answer_match = _ANSWER.match(line)
+            candidate, answer_match = _answer_match(line)
             if answer_match:
-                answer_lines.append(line[answer_match.end():].strip())
+                tail = candidate[answer_match.end():].strip()
+                if tail:
+                    answer_lines.append(tail)
+                    answer_started = True
+                elif line.lstrip().startswith("#"):
+                    answer_lines.append(line.strip())   # 保留「# 修正：」当分隔
+                    answer_started = True
+                else:
+                    answer_started = True
                 continue
 
-            if answer_lines:
+            if answer_started:
                 answer_lines.append(line)
-            elif len(current["stem"]) < 12:
-                current["stem"].append(line)
-            else:
-                # 题干已经够长，再多半是页脚或下一段无关内容，不再吞
                 continue
+
+            if _CODE.match(line):
+                stem_so_far = "\n".join(current["stem"])
+                if (_CODE_IS_PROBLEM.search(stem_so_far)
+                        or page_has_placeholder
+                        or _PLACEHOLDER.search(line)):
+                    current["stem"].append(line)
+                else:
+                    answer_started = True
+                    answer_lines.append(line)
+                continue
+
+            if len(current["stem"]) < 12:
+                current["stem"].append(line)
 
         if current:
             found.append(_finish(current, answer_lines))
-    return found
+    return _merge_continuations(found)
+
+
+def _merge_continuations(entries):
+    """例2-9 的题干在第 66 页、代码在第 67 页：并成一道，答案接起来。"""
+    merged = []
+    for item in entries:
+        if merged:
+            prev = merged[-1]
+            same_stem = _norm(item["question"]) and _norm(item["question"]) == _norm(prev["question"])
+            if (item["page"] == prev["page"] + 1 and same_stem
+                    and item["label"].replace(" ", "") == prev["label"].replace(" ", "")):
+                parts = [prev["answer"], item["answer"]]
+                prev["answer"] = "\n\n".join(part for part in parts if part).strip()
+                prev["has_answer"] = bool(prev["answer"])
+                continue
+        merged.append(item)
+    return merged
+
+
+_WEAK_QUESTION = re.compile(
+    r"^(?:练习|课堂练习|课后练习|例题?|习题|作业|课后作业|思考题?)\s*[．.、:：]?$")
+_NOISE = re.compile(r"^(?:\d+\s*/\s*\d+|第\s*\d+\s*页|\d+\s*页)$")
+
+
+def _clean_lines(lines, drop_table=False):
+    out = []
+    for raw in lines:
+        line = (raw or "").replace("\xa0", " ").replace("\u3000", " ").strip()
+        if not line or _NOISE.match(line):
+            continue
+        if drop_table and " | " in line and not _CODE.match(line):
+            continue
+        out.append(line)
+    return out
 
 
 def _finish(current, answer_lines):
-    stem = "\n".join(part for part in current["stem"] if part).strip()
+    stem_lines = _clean_lines(current["stem"])
     options = []
     body = []
-    for line in stem.split("\n"):
+    for line in stem_lines:
         if _OPTION.match(line):
             options.append(line)
+        elif line in {"例如", "例子", "举例"}:
+            continue
         else:
             body.append(line)
-    question = "\n".join(body).strip() or stem
-    answer = "\n".join(part for part in answer_lines if part).strip()
+    question = "\n".join(body).strip() or "\n".join(stem_lines).strip()
+    if _WEAK_QUESTION.match(question) or len(_norm(question)) < 2:
+        question = ""
+
+    answer_lines = _clean_lines(answer_lines, drop_table=True)
+    answer = "\n".join(answer_lines).strip()
+
+    # 「使用 f-string 输出」这种题干太虚，用答案里的变量补成能作答的问法
+    if question and re.fullmatch(r"(?:使用|用)?\s*f-?string\s*(?:格式化)?\s*输出\s*[：:]?", question):
+        names = []
+        for line in answer.split("\n"):
+            match = re.match(r"([A-Za-z_]\w*)\s*=", line)
+            if match and match.group(1) not in names:
+                names.append(match.group(1))
+        if names:
+            question = "用 f-string 按指定格式输出 " + "、".join(names[:4])
+
     return {
         "page": current["page"],
         "label": current["label"],
@@ -153,7 +253,7 @@ def _finish(current, answer_lines):
         "answer": answer,
         "options": "\n".join(options),
         "qtype": _qtype(question, options),
-        "has_answer": bool(answer),
+        "has_answer": bool(answer) and bool(question),
     }
 
 
@@ -310,7 +410,8 @@ def import_from_pptx(textbook_id, path, start=None, end=None, render_images=Fals
     result = {"added": 0, "duplicate": 0, "no_answer": 0, "found": 0,
               "pages": len(slides), "slides_hint": hint, "examples": [],
               "chapter": chapter_of(path), "chapter_fixed": 0,
-              "with_image": 0, "rendered_pages": 0, "image_note": ""}
+              "with_image": 0, "rendered_pages": 0, "image_note": "",
+              "skipped": []}
     if not slides:
         return result
 
@@ -326,6 +427,7 @@ def import_from_pptx(textbook_id, path, start=None, end=None, render_images=Fals
     for entry in entries:
         if not entry["has_answer"] or not entry["question"]:
             result["no_answer"] += 1
+            result["skipped"].append(f"第{entry['page']}页 {entry['label']}")
             continue
         key = _norm(entry["question"])
         explanation = f"来自 PPT 第 {entry['page']} 页 · {entry['label']}"

@@ -72,6 +72,62 @@ class FindTest(unittest.TestCase):
             [(9, ["练习1 栈的插入在______进行。", "答：栈顶"])])
         self.assertEqual(entries[0]["qtype"], "填空")
 
+    def test_hyphen_number_and_code_answer(self):
+        """例2-9 这种带连字符的题号要认，代码行就是答案。"""
+        entries = slide_exercises.find_exercises(
+            [(10, ["例2-9: 输入三位整数，输出逆序数。",
+                    "n = int(input())", "print(n)"])])
+        entry = entries[0]
+        self.assertEqual(entry["label"], "例2-9")
+        self.assertEqual(entry["question"], "输入三位整数，输出逆序数。")
+        self.assertIn("print(n)", entry["answer"])
+        self.assertTrue(entry["has_answer"])
+
+    def test_cross_page_example_merged(self):
+        """题干和分析在第 20 页、代码在第 21 页，要并成一道。"""
+        entries = slide_exercises.find_exercises([
+            (20, ["例2-9: 输入三位整数，输出逆序数。", "例如 n=127。",
+                  "分析：分三步。", "输入 n。"]),
+            (21, ["例2-9: 输入三位整数，输出逆序数。", "例如 n=127。",
+                  "n = int(input())", "print(n)"]),
+        ])
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["page"], 20)
+        self.assertIn("分三步", entries[0]["answer"])
+        self.assertIn("print(n)", entries[0]["answer"])
+
+    def test_bugfix_code_stays_in_question(self):
+        """改错题：有错的代码属于题干，「# 修正：」后面才是答案。"""
+        entries = slide_exercises.find_exercises([
+            (30, ["课堂练习", "改正程序中的错误，并写出输出",
+                  'print("x=%d" % 3.14)', "# 修正：",
+                  'print("x=%.2f" % 3.14)']),
+        ])
+        entry = entries[0]
+        self.assertIn('print("x=%d" % 3.14)', entry["question"])
+        self.assertIn('print("x=%.2f" % 3.14)', entry["answer"])
+        self.assertTrue(entry["has_answer"])
+
+    def test_code_with_placeholder_stays_in_question(self):
+        """填空练习里的代码骨架不是答案。"""
+        entries = slide_exercises.find_exercises([
+            (50, ["练习", "交换 a、b", "a = 100", "b = 200",
+                  "#这里添加你的代码", "print(a)", "print(b)"]),
+        ])
+        self.assertFalse(entries[0]["has_answer"])
+        self.assertIn("#这里添加你的代码", entries[0]["question"])
+
+    def test_table_rows_dropped_and_fstring_question_expanded(self):
+        entries = slide_exercises.find_exercises([
+            (60, ["练习", "使用f-string输出", "答案：", "x = 2026",
+                  'accuracy = 0.9524', "写法 | 含义 | 示例",
+                  '{x} | 默认输出 | f"{x}"', 'print(f"{x}")']),
+        ])
+        entry = entries[0]
+        self.assertNotIn("|", entry["answer"])
+        self.assertIn("x", entry["question"])
+        self.assertIn("accuracy", entry["question"])
+
 
 class ImportTest(support.TempDBTest):
     def setUp(self):
