@@ -434,6 +434,7 @@ class WrongBookWindow(tk.Toplevel):
             self.tree.column(key, width=width, anchor="center" if key != "question" else "w")
         self.tree.pack(fill="both", expand=False, padx=14, pady=6)
         self.tree.bind("<<TreeviewSelect>>", self._show)
+        self.tree.bind("<Double-1>", lambda _e: self.edit())
 
         body = tk.Frame(self, bg=BG)
         body.pack(fill="both", expand=True, padx=14, pady=(0, 8))
@@ -572,10 +573,10 @@ class WrongBookWindow(tk.Toplevel):
 
 
 class BankWindow(tk.Toplevel):
-    """题库管理：搜题、看原题和答案、改章节、删题。
+    """题库管理：搜题、看原题和答案、改题、改章节、批量删。
 
     抽题抽歪了、批量导入带进来一条废题、章节被切成一串乱码，都得有个地方收拾。
-    这里只做三件最常用的事，不做整题编辑——改题干不如删了重录，逻辑还简单。
+    改题走的是原地更新，作答记录和错题状态都保留，不会因为改个错别字把统计洗掉。
     """
 
     def __init__(self, master, app, quiz_tab):
@@ -584,7 +585,7 @@ class BankWindow(tk.Toplevel):
         self.quiz = quiz_tab
         self.rows = []
         self.title("题库管理")
-        self.geometry("900x680")
+        self.geometry("940x680")
         self.configure(bg=BG)
 
         top = tk.Frame(self, bg=BG)
@@ -630,7 +631,7 @@ class BankWindow(tk.Toplevel):
                    command=self.delete).pack(side="left")
         ttk.Button(buttons, text="关闭", style="Primary.TButton",
                    command=self.destroy).pack(side="right")
-        tk.Label(buttons, text="按住 Ctrl / Shift 可以多选；删除会连作答记录一起清掉，不能撤销。",
+        tk.Label(buttons, text="Ctrl / Shift 多选，双击一行改题；删除连作答记录一起清，不能撤销。",
                  bg=BG, fg=MUTED, font=FONT_SMALL).pack(side="left", padx=10)
 
         self.reload()
