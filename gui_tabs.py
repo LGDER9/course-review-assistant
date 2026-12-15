@@ -8,6 +8,7 @@ gui_tabs.py —— 图形界面的六个页签
 """
 
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import app_state
@@ -24,6 +25,7 @@ import outline
 import paper
 import questions
 import search
+import slide_exercises
 from console import normalize_answer
 from dialogs import (
     AddExerciseDialog, EditPointDialog, PaperDialog, WrongBookWindow,
@@ -562,6 +564,21 @@ class ImportTab(ttk.Frame):
         ttk.Button(actions, text="导入演示数据", style="Ghost.TButton",
                    command=self.load_demo).pack(side="right")
 
+        ex_bar = tk.Frame(self, bg=BG)
+        ex_bar.pack(fill="x", padx=24, pady=(0, 8))
+        tk.Label(ex_bar, text="PPT 例题", font=FONT, bg=BG, fg=INK).pack(side="left")
+        tk.Label(ex_bar, text="页范围", fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=(8, 4))
+        self.page_from = tk.StringVar(value="1")
+        self.page_to = tk.StringVar(value="")
+        ttk.Entry(ex_bar, textvariable=self.page_from, width=5, font=FONT).pack(side="left")
+        tk.Label(ex_bar, text="到", fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=4)
+        ttk.Entry(ex_bar, textvariable=self.page_to, width=5, font=FONT).pack(side="left")
+        tk.Label(ex_bar, text="（留空=最后一页）", fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=4)
+        ttk.Button(ex_bar, text="从 PPT 抽例题入题库…", style="Ghost.TButton",
+                   command=self.import_slide_exercises).pack(side="left", padx=(10, 8))
+        tk.Label(ex_bar, text="只认带题号、且有「解 / 答」的题。", fg=MUTED, bg=BG,
+                 font=FONT_SMALL).pack(side="left")
+
         data_bar = tk.Frame(self, bg=BG)
         data_bar.pack(fill="x", padx=24, pady=(0, 10))
         tk.Label(data_bar, text="数据：", fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left")
@@ -652,6 +669,59 @@ class ImportTab(ttk.Frame):
             self.app.refresh_all()
         else:
             self._log("—— 没有新增内容。")
+
+    def import_slide_exercises(self):
+        """从 PPT 指定页范围里抽例题，直接进题库。"""
+        book = self.app.book
+        if not book:
+            messagebox.showwarning("先选教材", "请先在「资料导入」页新建教材，或导入演示数据。")
+            return
+        try:
+            start = int(self.page_from.get().strip() or "1")
+            end_text = self.page_to.get().strip()
+            end = int(end_text) if end_text else None
+        except ValueError:
+            messagebox.showwarning("页数不对", "页范围只能填数字，比如 1 到 30；最后一页可以留空。")
+            return
+        if start < 1 or (end is not None and end < start):
+            messagebox.showwarning("页数不对", "起始页至少是 1，结束页不能比起始页小。")
+            return
+
+        path = filedialog.askopenfilename(
+            title="选择要抽例题的 PPT",
+            filetypes=[("PowerPoint 文件", "*.pptx"), ("所有文件", "*.*")],
+        )
+        if not path:
+            return
+
+        self.run_slide_import(Path(path), start, end)
+
+    def run_slide_import(self, path, start, end):
+        """真正干活的那段，路径已经选定；单独拆出来方便脚本复现和截图。"""
+        scope = f"第 {start}–{end} 页" if end else f"第 {start} 页起"
+        self._log(f"从 {Path(path).name} 抽例题（{scope}）…")
+        self.update()
+        book = self.app.book
+        result = slide_exercises.import_from_pptx(book["id"], Path(path), start, end)
+        if not result["pages"]:
+            self._log(f"  ✗ 这几页没有读到文字（{result['slides_hint']}）。")
+            return
+
+        self._log(f"  读到 {result['pages']} 页，认出 {result['found']} 道题："
+                  f"入库 {result['added']} 道")
+        if result["duplicate"]:
+            self._log(f"  跳过 {result['duplicate']} 道：题库里已经有同样的题")
+        if result["no_answer"]:
+            self._log(f"  跳过 {result['no_answer']} 道：只有题目没写答案（答案是空的没法判分），"
+                      "想留的话可以用「录入习题…」自己补答案")
+        for entry in result["examples"]:
+            text = " ".join(entry["question"].split())
+            self._log(f"    · 第 {entry['page']} 页 {entry['label']}（{entry['qtype']}）{text[:36]}")
+        if result["added"]:
+            self._log("—— 已进题库，到「习题练习」选章节就能抽到。")
+            self.app.refresh_all()
+        else:
+            self._log("—— 没有新增题目。")
 
     def new_book(self):
         code = simpledialog.askstring("新建教材", "教材编号，例如 CS-002：", parent=self)
