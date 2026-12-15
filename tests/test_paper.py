@@ -103,6 +103,21 @@ class GenerateTest(support.DemoDataTest):
         self.assertIn("满分：100 分", text)
 
 
+class ScoreListTest(unittest.TestCase):
+    """卷面每题的分值：加起来必须正好 100，零头落在最后一题。"""
+
+    def test_scores_add_up(self):
+        for total in range(1, 16):
+            per, last, _full = paper.score_plan(total)
+            scores = paper.score_list({"total": total, "per_score": per, "last_score": last})
+            self.assertEqual(len(scores), total)
+            self.assertAlmostEqual(sum(scores), 100.0, places=1)
+            self.assertEqual(scores[-1], last)
+
+    def test_empty(self):
+        self.assertEqual(paper.score_list({"total": 0, "per_score": 0, "last_score": 0}), [])
+
+
 class PaperImageTest(support.TempDBTest):
     """模拟卷导出题图：Markdown 插链接、纯文本写占位、图片改名防重。"""
 

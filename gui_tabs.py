@@ -28,7 +28,7 @@ import search
 import slide_exercises
 from console import normalize_answer
 from dialogs import (
-    AddExerciseDialog, EditPointDialog, PaperDialog, WrongBookWindow,
+    AddExerciseDialog, BankWindow, EditPointDialog, PaperDialog, WrongBookWindow,
 )
 from flows import _save_points, page_text
 from main import guess_title
@@ -846,8 +846,10 @@ class QuizTab(ttk.Frame):
         self.correct = 0
         self.current = None
         self.mode = "idle"        # idle / answering / judging / done
-        self.round_kind = "quiz"  # quiz / cloze，收尾时话术不一样
+        self.round_kind = "quiz"  # quiz / cloze / paper，收尾时话术不一样
         self.skipped = 0         # 主动跳过的题，不计分、不进错题本
+        self.paper_scores = []   # 模拟卷：每题几分
+        self.paper_earned = 0.0  # 模拟卷：已经拿到多少分
 
         top = tk.Frame(self, bg=BG)
         top.pack(fill="x", padx=24, pady=(16, 4))
@@ -877,6 +879,8 @@ class QuizTab(ttk.Frame):
                    command=self.save_template).pack(side="left")
         ttk.Button(tools, text="错题本…", style="Ghost.TButton",
                    command=self.open_wrong_book).pack(side="left", padx=8)
+        ttk.Button(tools, text="题库…", style="Ghost.TButton",
+                   command=self.open_bank).pack(side="left")
         tk.Label(tools, text="题库不够时在这里补录；做错的题会进错题本。",
                  fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=6)
 
@@ -1054,6 +1058,13 @@ class QuizTab(ttk.Frame):
             return
         WrongBookWindow(self.app, self)
 
+    def open_bank(self):
+        """题库管理：搜题、改章节、删废题。"""
+        if not self.app.book:
+            messagebox.showinfo("提示", "请先导入教材或演示数据。")
+            return
+        BankWindow(self.app, self.app, self)
+
     def start(self):
         book = self.app.book
         if not book:
@@ -1084,6 +1095,21 @@ class QuizTab(ttk.Frame):
         self.position = 0
         self.correct = 0
         self.wrong = 0
+        self._show_question()
+
+    def start_paper(self, data):
+        """按刚出的模拟卷开考：题序、每题分值都照卷面来，交完按分值算分。"""
+        questions = [item for _qtype, picks in data["sections"] for item in picks]
+        if not questions:
+            return
+        self.questions = questions
+        self.round_kind = "paper"
+        self.paper_scores = paper.score_list(dict(data, total=len(questions)))
+        self.paper_earned = 0.0
+        self.position = 0
+        self.correct = 0
+        self.wrong = 0
+        self.skipped = 0
         self._show_question()
 
     def start_cloze(self):
@@ -1127,8 +1153,14 @@ class QuizTab(ttk.Frame):
             self.question_label.configure(text="这一轮做完了。")
             self._show_image("")
             wrong = getattr(self, "wrong", 0)
-            summary = (f"本次得分：{self.correct}/{len(self.questions)}　"
-                       f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%")
+            if self.round_kind == "paper":
+                full = sum(self.paper_scores)
+                summary = (f"模拟卷交卷：{self.paper_earned:g} / {full:g} 分　"
+                           f"答对 {self.correct} / {len(self.questions)} 题"
+                           f"（正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%）")
+            else:
+                summary = (f"本次得分：{self.correct}/{len(self.questions)}　"
+                           f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%")
             if self.round_kind == "cloze":
                 summary += "\n\n挖空练的是原文里的术语，不计入题库正确率，也不会改动复习计划。"
             elif wrong:
@@ -1147,7 +1179,14 @@ class QuizTab(ttk.Frame):
         self.mode = "answering"
         self.submit_btn.configure(state="normal")
         self.skip_btn.configure(state="normal")
-        self.progress_label.configure(text=f"第 {self.position + 1} / {len(self.questions)} 题")
+        if self.round_kind == "paper":
+            worth = (self.paper_scores[self.position]
+                     if self.position < len(self.paper_scores) else 0)
+            self.progress_label.configure(
+                text=f"模拟卷　第 {self.position + 1} / {len(self.questions)} 题"
+                     f"（本题 {worth:g} 分）")
+        else:
+            self.progress_label.configure(text=f"第 {self.position + 1} / {len(self.questions)} 题")
 
         question = self.current
         head = f"[{question['chapter'] or '未分章'}]　{question['qtype']}\n\n{question['question']}"
@@ -1237,6 +1276,8 @@ class QuizTab(ttk.Frame):
         db.record_attempt(question["id"], self.answer_entry.get().strip(), 1 if ok else 0)
         if ok:
             self.correct += 1
+            if self.round_kind == "paper" and self.position < len(self.paper_scores):
+                self.paper_earned += self.paper_scores[self.position]
         else:
             self.wrong += 1
 

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-dialogs.py —— 五个弹窗
+dialogs.py —— 六个弹窗
 
-出模拟卷、看卷子、编辑知识点、录入习题、错题本。
+出模拟卷、看卷子、编辑知识点、录入习题、错题本、题库管理。
 它们都是 tk.Toplevel，不依赖主窗口的页签，独立成文件方便单独看。
 """
 
@@ -187,13 +187,29 @@ class PaperWindow(tk.Toplevel):
 
         buttons = tk.Frame(self, bg=BG)
         buttons.pack(fill="x", padx=12, pady=(0, 10))
+        ttk.Button(buttons, text="按这套卷子开考", style="Primary.TButton",
+                   command=self.exam).pack(side="left")
         ttk.Button(buttons, text="保存为 Markdown…", style="Ghost.TButton",
-                   command=self.save).pack(side="left")
+                   command=self.save).pack(side="left", padx=8)
         ttk.Button(buttons, text="关闭", style="Primary.TButton",
                    command=self.destroy).pack(side="right")
         tk.Label(buttons, text=f"共 {data['total']} 题，满分 {data['full_score']} 分，"
                                f"建议 {minutes} 分钟", bg=BG, fg=MUTED,
                  font=FONT_SMALL).pack(side="left", padx=10)
+
+    def exam(self):
+        """把卷面直接搬进习题页开考，交完按每题分值算总分。"""
+        tab = self.master
+        if not hasattr(tab, "start_paper"):
+            messagebox.showinfo("提示", "这个窗口是从别处打开的，先回到习题页再开考。",
+                                parent=self)
+            return
+        tab.start_paper(self.data)
+        self.destroy()
+        try:
+            tab.app.notebook.select(tab)
+        except Exception:
+            pass
 
     def save(self):
         data_dir = Path(__file__).resolve().parent / "data"
@@ -521,3 +537,151 @@ class WrongBookWindow(tk.Toplevel):
             text=f"{label}　第 1 / {len(self.quiz.questions)} 题")
         self.destroy()
         self.app.notebook.select(self.quiz)
+
+
+class BankWindow(tk.Toplevel):
+    """题库管理：搜题、看原题和答案、改章节、删题。
+
+    抽题抽歪了、批量导入带进来一条废题、章节被切成一串乱码，都得有个地方收拾。
+    这里只做三件最常用的事，不做整题编辑——改题干不如删了重录，逻辑还简单。
+    """
+
+    def __init__(self, master, app, quiz_tab):
+        super().__init__(master)
+        self.app = app
+        self.quiz = quiz_tab
+        self.rows = []
+        self.title("题库管理")
+        self.geometry("900x680")
+        self.configure(bg=BG)
+
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=14, pady=(12, 4))
+        tk.Label(top, text="搜索", bg=BG, font=FONT).pack(side="left")
+        self.keyword = tk.StringVar()
+        entry = ttk.Entry(top, textvariable=self.keyword, width=26, font=FONT)
+        entry.pack(side="left", padx=6)
+        entry.bind("<Return>", lambda _e: self.reload())
+        self.keyword.trace_add("write", lambda *_a: self.reload())
+        tk.Label(top, text="章节", bg=BG, font=FONT).pack(side="left", padx=(8, 0))
+        self.chapter_box = ttk.Combobox(top, state="readonly", width=20, font=FONT)
+        self.chapter_box.pack(side="left", padx=6)
+        self.chapter_box.bind("<<ComboboxSelected>>", lambda _e: self.reload())
+        self.count_label = tk.Label(top, text="", bg=BG, fg=MUTED, font=FONT_SMALL)
+        self.count_label.pack(side="right")
+
+        columns = ("chapter", "qtype", "question", "image")
+        self.tree = ttk.Treeview(self, columns=columns, show="headings", height=9)
+        for key, title, width in (
+            ("chapter", "章节", 170),
+            ("qtype", "题型", 70),
+            ("question", "题干", 500),
+            ("image", "配图", 60),
+        ):
+            self.tree.heading(key, text=title)
+            self.tree.column(key, width=width, anchor="center" if key != "question" else "w")
+        self.tree.pack(fill="both", expand=False, padx=14, pady=6)
+        self.tree.bind("<<TreeviewSelect>>", self._show)
+
+        self.detail = read_only_text(self, height=8, bg=CARD)
+        self.detail.configure(highlightthickness=1, highlightbackground=BORDER)
+        self.detail.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+
+        buttons = tk.Frame(self, bg=BG)
+        buttons.pack(fill="x", padx=14, pady=(0, 12))
+        ttk.Button(buttons, text="改章节…", style="Ghost.TButton",
+                   command=self.edit_chapter).pack(side="left")
+        ttk.Button(buttons, text="删除这道题", style="Ghost.TButton",
+                   command=self.delete).pack(side="left", padx=8)
+        ttk.Button(buttons, text="关闭", style="Primary.TButton",
+                   command=self.destroy).pack(side="right")
+        tk.Label(buttons, text="改章节用来收拾切歪的标题；删除会连作答记录一起清掉，不能撤销。",
+                 bg=BG, fg=MUTED, font=FONT_SMALL).pack(side="left", padx=10)
+
+        self.reload()
+
+    def _chapter(self):
+        value = self.chapter_box.get()
+        return None if value in ("", "全部章节") else value
+
+    def reload(self):
+        book = self.app.book
+        if not book:
+            return
+        chapters = [row["chapter"] or "未分章" for row in db.exercise_chapters(book["id"])]
+        keep = self.chapter_box.get()
+        self.chapter_box.configure(values=["全部章节"] + chapters)
+        self.chapter_box.set(keep if keep in chapters or keep == "全部章节" else "全部章节")
+
+        rows = db.list_exercises(book["id"], self._chapter())
+        word = self.keyword.get().strip().lower()
+        if word:
+            rows = [row for row in rows
+                    if word in (row["question"] or "").lower()
+                    or word in (row["answer"] or "").lower()]
+        self.rows = list(rows)
+
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        for row in self.rows:
+            self.tree.insert("", "end", values=(
+                row["chapter"] or "未分章", row["qtype"],
+                row["question"].replace("\n", " ")[:44],
+                "有" if (row["image"] or "").strip() else "",
+            ))
+        self.count_label.configure(text=f"共 {len(self.rows)} 道")
+        if self.rows:
+            self.tree.selection_set(self.tree.get_children()[0])
+        else:
+            set_text(self.detail, "没有匹配的题。换个关键词，或者把章节切回「全部章节」。")
+
+    def _current(self):
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        index = self.tree.index(selection[0])
+        return self.rows[index] if index < len(self.rows) else None
+
+    def _show(self, _event=None):
+        row = self._current()
+        if not row:
+            return
+        lines = [f"[{row['chapter'] or '未分章'}] {row['qtype']}", "", row["question"], ""]
+        if row["options"]:
+            lines.append("选项：" + row["options"])
+        lines += [f"答案：{row['answer']}"]
+        if row["explanation"]:
+            lines.append(f"解析：{row['explanation']}")
+        if (row["image"] or "").strip():
+            lines.append("配图：有（做题时显示在题干下面）")
+        set_text(self.detail, "\n".join(lines))
+
+    def edit_chapter(self):
+        row = self._current()
+        if not row:
+            return
+        new = simpledialog.askstring(
+            "改章节", "这道题放到哪一章？留空就是「未分章」。",
+            initialvalue=row["chapter"] or "", parent=self)
+        if new is None:
+            return
+        db.update_exercise_chapter(row["id"], new.strip())
+        self.reload()
+        if hasattr(self.quiz, "refresh"):
+            self.quiz.refresh()
+
+    def delete(self):
+        row = self._current()
+        if not row:
+            return
+        if not messagebox.askyesno(
+                "删除这道题",
+                f"确定删掉这道题？\n\n{row['question'][:80]}\n\n"
+                "它的作答记录和错题历史也会一起删掉，不能撤销。", parent=self):
+            return
+        db.delete_exercise(row["id"])
+        self.reload()
+        if hasattr(self.quiz, "refresh"):
+            self.quiz.refresh()
+        if hasattr(self.app, "tab_stats"):
+            self.app.tab_stats.refresh()

@@ -238,6 +238,14 @@ def to_text(paper, book_code, book_name, chapter=None, image_links=None):
     return "\n".join(lines)
 
 
+def score_list(data):
+    """每道题各值多少分：前面每题一样，零头都压在最后一题，加起来正好 100。"""
+    total = data.get("total", 0)
+    if total <= 0:
+        return []
+    return [data["per_score"]] * (total - 1) + [data["last_score"]]
+
+
 def default_filename(book_code):
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
     return f"模拟卷_{book_code}_{stamp}.md"

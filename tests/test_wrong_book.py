@@ -79,5 +79,22 @@ class WrongBookTest(DemoDataTest):
         self.assertIn(self.ex_id, self._ids())
 
 
+class DeleteExerciseTest(DemoDataTest):
+    """题库管理删题：题目和它的作答记录要一起消失，不能留孤立的 attempt。"""
+
+    def test_delete_removes_attempts(self):
+        ex_id = db.add_exercise(self.book_id, "临时题", "答案", qtype="简答")
+        db.record_attempt(ex_id, "错", 0)
+        db.record_attempt(ex_id, "对", 1)
+        self.assertTrue(db.delete_exercise(ex_id))
+        with db.get_conn() as conn:
+            left = conn.execute("SELECT COUNT(*) FROM attempt WHERE exercise_id = ?",
+                                (ex_id,)).fetchone()[0]
+        self.assertEqual(left, 0)
+
+    def test_delete_unknown_returns_false(self):
+        self.assertFalse(db.delete_exercise(999999))
+
+
 if __name__ == "__main__":
     unittest.main()

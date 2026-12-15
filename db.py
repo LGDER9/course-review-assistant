@@ -449,7 +449,9 @@ def random_exercises(textbook_id, limit=5, chapter=None):
 
 
 def delete_exercise(ex_id):
+    """删题连作答记录一起删：留着孤立记录会让 7 天趋势和正确率对不上题量。"""
     with get_conn() as conn:
+        conn.execute("DELETE FROM attempt WHERE exercise_id = ?", (ex_id,))
         cur = conn.execute("DELETE FROM exercise WHERE id = ?", (ex_id,))
         return cur.rowcount > 0
 
