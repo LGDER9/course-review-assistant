@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 import app_state
-from gui import clamp_geometry
+from gui import clamp_geometry, pick_book_index
 
 
 class WindowStateTest(unittest.TestCase):
@@ -34,6 +34,23 @@ class WindowStateTest(unittest.TestCase):
         app_state.set_window("")
         self.assertIsNone(app_state.get_window())
         self.assertFalse(app_state.STATE_FILE.exists())
+
+    def test_remembered_book_is_selected(self):
+        books = [{"book_code": "DS-001"}, {"book_code": "001"}]
+        self.assertEqual(pick_book_index(books, "001"), 1)
+        self.assertEqual(pick_book_index(books, "DS-001"), 0)
+        self.assertEqual(pick_book_index(books, "已经删了"), 0)
+        self.assertEqual(pick_book_index([], "001"), 0)
+
+    def test_book_choice_persists(self):
+        old = app_state.current_book_code
+        app_state.current_book_code = None
+        app_state.switch_book("001")
+        app_state.current_book_code = None
+        app_state.load_state()
+        self.assertEqual(app_state.current_book_code, "001")
+        app_state.current_book_code = old
+        app_state.save_state()
 
     def test_clamp_inside_screen(self):
         self.assertEqual(clamp_geometry("1180x800+120+80", 2560, 1600),

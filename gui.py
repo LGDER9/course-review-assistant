@@ -25,6 +25,14 @@ from ui_widgets import (
 )
 
 
+def pick_book_index(books, want):
+    """按教材编号找下拉框位置；编号没了（书被删）就回到第一本。"""
+    for index, row in enumerate(books):
+        if row["book_code"] == want:
+            return index
+    return 0
+
+
 # ================================================================ 主窗口
 class App(tk.Tk):
     def __init__(self):
@@ -71,7 +79,9 @@ class App(tk.Tk):
                                      style="Header.TCombobox")
         self.book_box.pack(side="right", padx=(8, 22), pady=15)
         self.book_box.bind("<<ComboboxSelected>>", self._on_book_change)
-        tk.Label(bar, text="当前教材", bg=HEADER, fg=HEADER_MUTED, font=FONT).pack(side="right")
+        # 标出总数，避免下拉框只看得到当前那本、以为别的教材丢了
+        self.book_label = tk.Label(bar, text="当前教材", bg=HEADER, fg=HEADER_MUTED, font=FONT)
+        self.book_label.pack(side="right")
 
         self.palette_var = tk.StringVar(value=ui_widgets.palette_label(ui_widgets.current_palette))
         self.palette_box = ttk.Combobox(bar, textvariable=self.palette_var, state="readonly",
@@ -110,6 +120,8 @@ class App(tk.Tk):
     # ------------------------------------------------ 教材
     def reload_books(self, select=None):
         self.books = list(db.list_textbooks())
+        if hasattr(self, "book_label"):
+            self.book_label.configure(text=f"当前教材（{len(self.books)} 本）")
         labels = [f"[{row['book_code']}] {row['book_name']}" for row in self.books]
         self.book_box.configure(values=labels)
 
@@ -119,14 +131,13 @@ class App(tk.Tk):
             self.refresh_all()
             return
 
-        index = 0
+        # 记不住上次选的是哪本，每次重开都跳回第一本，用户会以为新教材丢了。
         want = select or (self.book["book_code"] if self.book else None)
-        for i, row in enumerate(self.books):
-            if row["book_code"] == want:
-                index = i
-                break
+        want = want or app_state.current_book_code
+        index = pick_book_index(self.books, want)
         self.book_box.current(index)
         self.book = self.books[index]
+        app_state.switch_book(self.book["book_code"])
         self.refresh_all()
 
     def _on_palette_change(self, _event=None):
@@ -152,6 +163,7 @@ class App(tk.Tk):
         index = self.book_box.current()
         if 0 <= index < len(self.books):
             self.book = self.books[index]
+            app_state.switch_book(self.book["book_code"])
         self.refresh_all()
 
     def _on_tab_change(self, _event=None):
