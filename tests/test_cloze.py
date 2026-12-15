@@ -27,7 +27,7 @@ class MakeTest(DemoDataTest):
         item = cloze.make(point)
         self.assertIsNotNone(item)
         self.assertIn(cloze.BLANK, item["question"])
-        self.assertEqual(item["question"].count(cloze.BLANK), 1, "一条只挖一个空")
+        self.assertEqual(item["question"].count(cloze.blank_for(item["answer"])), 1, "一条只挖一个空")
         self.assertIn(item["answer"], point["content"])
         self.assertNotIn(item["answer"], item["question"])
 
@@ -43,15 +43,30 @@ class MakeTest(DemoDataTest):
         self.assertEqual(cloze._pick_term(point["content"]), "")
         self.assertIsNone(cloze.make(point))
 
-    def test_repeated_term_is_blanked_everywhere(self):
-        # 同一个词出现两次时，后一次不能把答案露出来
+    def test_repeated_term_in_same_sentence_is_blanked_everywhere(self):
+        # 同一句里出现两次时，后一次不能把答案露出来
         point = {"id": 1, "chapter": "第1章", "page_no": 1,
-                 "content": "顺序表是线性表的一种。顺序表支持按下标随机访问，这一点和链表不同。"}
+                 "content": "顺序表是线性表的一种，顺序表支持按下标随机访问，这一点和链表不同。"}
         item = cloze.make(point)
         self.assertIsNotNone(item)
         self.assertNotIn("顺序表", item["question"])
-        self.assertGreaterEqual(item["question"].count(cloze.BLANK), 2)
+        self.assertGreaterEqual(item["question"].count(cloze.blank_for(item["answer"])), 2)
         self.assertEqual(item["answer"], "顺序表")
+
+    def test_only_the_sentence_with_the_term_is_kept(self):
+        # 一条知识点里「常量」出现五次，全挖出来会变成一屏横线；只留第一句
+        point = {"id": 1, "chapter": "第1章", "page_no": 22,
+                 "content": ("在程序运行过程中值不能改变的数据对象称为常量（constant）。"
+                             "常量按其值的表示形式区分它的类型。"
+                             "例如，0、435、-78是整型常量，-5.8、3.14159、1.0是实型常量。"
+                             "‘410083’、‘Python’是字符串常量，有引号！")}
+        item = cloze.make(point)
+        self.assertIsNotNone(item)
+        self.assertEqual(item["question"].count(cloze.blank_for(item["answer"])), 1)
+        self.assertIn("constant", item["question"])
+        self.assertIn("2 个字", item["question"])
+        self.assertNotIn("整型", item["question"], "后面的句子不该跟着搬进来")
+        self.assertEqual(item["answer"], "常量")
 
     def test_compound_phrase_is_rejected(self):
         # 挖掉「顺序表和链表」会留下「的区别是……」，答案不唯一

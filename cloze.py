@@ -3,7 +3,7 @@
 cloze.py —— 不用录题也能练：把知识点正文里的术语挖掉
 
 导入课件之后、题库还空着的那几天，是这个工具最该能练的时候。
-这一层直接从知识点正文里挑一个术语挖成「____」，让人默写：
+这一层直接从知识点正文里挑一个术语挖成「＿＿」，让人默写：
 
     顺序表是用一段地址连续的存储单元依次存放线性表的数据元素……
         ↓
@@ -21,7 +21,12 @@ import re
 import questions
 from console import normalize_answer
 
-BLANK = "____"
+BLANK = "＿"   # 全角下划线，按答案字数重复，不会拉成一条长线
+
+
+def blank_for(term):
+    """横线长度跟答案字数一致：两个字就是「＿＿」，五个字就是「＿＿＿＿＿」。"""
+    return BLANK * max(2, len(term or ""))
 
 # 这些是问句兜底词，不是真术语，拿来挖空没意义
 STOP_TERMS = {
@@ -66,6 +71,24 @@ def _pick_term(content):
     return ""
 
 
+_SENTENCE_END = re.compile(r"(?<=[。！？；!?;])")
+
+
+def _focus_sentence(content, term, limit=180):
+    """只留包含术语的那一句：一条知识点里同一词出现五六次时，全挖出来没法看。"""
+    parts = [part for part in _SENTENCE_END.split(content) if part.strip()]
+    index = next((i for i, part in enumerate(parts) if term in part), None)
+    if index is None:
+        return _shorten(content, term, limit)
+    text = parts[index].strip()
+    # 这一句太短（比如只有「常量：」），把下一句带上，给足上下文
+    if len(text) < 12 and index + 1 < len(parts):
+        text += parts[index + 1].strip()
+    if len(text) > limit:
+        text = _shorten(text, term, limit)
+    return text
+
+
 def _shorten(content, term, limit=160):
     """正文太长就裁到包含空位的那一句附近，别让人在屏幕上翻半天。"""
     if len(content) <= limit:
@@ -86,7 +109,7 @@ def _shorten(content, term, limit=160):
 def make(point):
     """
     从一条知识点做一道挖空题。做不出来（没术语）返回 None，
-    调用方跳过就行，不要硬造一道「____是什么」的题。
+    调用方跳过就行，不要硬造一道「＿＿是什么」的题。
     """
     content = (point["content"] or "").strip()
     if len(content) < 12:
@@ -95,10 +118,15 @@ def make(point):
     if not term:
         return None
 
-    # 同一个词在句子里出现两次时，后一次会把答案直接露出来，所以全部挖掉
-    body = content.replace(term, BLANK)
-    body = _shorten(body, BLANK)
-    tip = "补上横线处的词：" if body.count(BLANK) == 1 else "补上横线处的词（几处横线是同一个词）："
+    # 只保留含术语的那一句；同一句里出现两次就都挖掉，免得后一次把答案露出来
+    blank = blank_for(term)
+    body = _focus_sentence(content, term).replace(term, blank)
+    blanks = body.count(blank)
+    unit = "个字符" if term.isascii() else "个字"
+    if blanks == 1:
+        tip = f"补上横线处的词（{len(term)} {unit}）："
+    else:
+        tip = f"补上横线处的词（同一个 {len(term)} {unit}，共 {blanks} 处）："
     return {
         "question": f"{tip}\n{body}",
         "answer": term,
