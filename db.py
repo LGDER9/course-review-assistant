@@ -492,12 +492,7 @@ def chapter_drill(textbook_id, chapter, size=5):
     错题优先是因为"这章正确率低"基本就是被这几道拖下去的；
     补满是为了凑够题量，不然只有一道错题就变成"小测一题"了。
     """
-    if chapter == "未分章":
-        # 空章节在库里存的是 ''，直接当筛选条件会被当成「不过滤」
-        rows = [row for row in list_exercises(textbook_id)
-                if not (row["chapter"] or "").strip()]
-    else:
-        rows = list(list_exercises(textbook_id, chapter))
+    rows = list(list_exercises(textbook_id, chapter))
     if not rows:
         return []
     limit = max(1, int(size))
