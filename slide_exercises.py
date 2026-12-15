@@ -154,17 +154,9 @@ def _finish(current, answer_lines):
     }
 
 
-def chapter_for_page(knowledge_rows, page):
-    """用同书知识点的页码定位这一页属于哪章：取页号不超过它的最近一条。"""
-    best = ""
-    best_page = -1
-    for kp in knowledge_rows:
-        page_no = kp["page_no"] if "page_no" in kp.keys() else None
-        if not page_no or not kp["chapter"]:
-            continue
-        if page_no <= page and page_no > best_page:
-            best, best_page = kp["chapter"], page_no
-    return best
+def chapter_of(path):
+    """题目章节就跟着 PPT 文件名走：老师给的文件名本身就是章节（「第3章 Python语言基础」）。"""
+    return Path(path).stem.strip()
 
 
 def _norm(text):
@@ -179,29 +171,35 @@ def import_from_pptx(textbook_id, path, start=None, end=None):
     """
     slides, hint = read_slides(path, start, end)
     result = {"added": 0, "duplicate": 0, "no_answer": 0, "found": 0,
-              "pages": len(slides), "slides_hint": hint, "examples": []}
+              "pages": len(slides), "slides_hint": hint, "examples": [],
+              "chapter": chapter_of(path), "chapter_fixed": 0}
     if not slides:
         return result
 
     entries = find_exercises(slides)
     result["found"] = len(entries)
-    rows = db.list_knowledge(textbook_id)
-    existing = {_norm(row["question"]) for row in db.list_exercises(textbook_id)}
+    chapter = result["chapter"]
+    existing = {_norm(row["question"]): row for row in db.list_exercises(textbook_id)}
 
     for entry in entries:
         if not entry["has_answer"] or not entry["question"]:
             result["no_answer"] += 1
             continue
         key = _norm(entry["question"])
-        if key in existing:
-            result["duplicate"] += 1
-            continue
-        chapter = chapter_for_page(rows, entry["page"])
         explanation = f"来自 PPT 第 {entry['page']} 页 · {entry['label']}"
+        if key in existing:
+            # 同一道题再抽一次：不重复入库，但把以前抽乱的章节改成这次的文件名
+            row = existing[key]
+            if (row["chapter"] or "") != chapter:
+                db.update_exercise_chapter(row["id"], chapter, explanation)
+                result["chapter_fixed"] += 1
+            else:
+                result["duplicate"] += 1
+            continue
         db.add_exercise(textbook_id, entry["question"], entry["answer"],
                         chapter=chapter, qtype=entry["qtype"],
                         options=entry["options"], explanation=explanation)
-        existing.add(key)
+        existing[key] = {"id": None, "chapter": chapter}
         result["added"] += 1
         if len(result["examples"]) < 5:
             result["examples"].append(entry)

@@ -154,5 +154,22 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(report["pages"], 0)
 
 
+class JunkChapterTest(unittest.TestCase):
+    """代码课件里被误认成章节的代码行，界面上不该出现在章节下拉框里。"""
+
+    def test_code_lines_are_junk(self):
+        for name in ("3 + 4j", "19 67208814672", "1 st_student", "x = y + 1", "3 字典"):
+            self.assertTrue(fp.is_junk_chapter(name), name)
+
+    def test_real_chapters_kept(self):
+        for name in ("第3章 Python语言基础", "第三章 线性表", "专题二 综合应用",
+                     "Chapter 3 Trees", "未分章", ""):
+            self.assertFalse(fp.is_junk_chapter(name), name)
+
+    def test_chapter_with_code_word_kept(self):
+        # 带「第X章」的一律不动，哪怕标题里有下划线或运算符
+        self.assertFalse(fp.is_junk_chapter("第2章 bool_ops 与 a+b"))
+
+
 if __name__ == "__main__":
     unittest.main()

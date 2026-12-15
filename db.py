@@ -446,6 +446,19 @@ def delete_exercise(ex_id):
         return cur.rowcount > 0
 
 
+def update_exercise_chapter(ex_id, chapter, explanation=None):
+    """改一道题的章节（顺带可改出处）。重复抽题时拿来修正旧的章节名。"""
+    with get_conn() as conn:
+        if explanation is None:
+            cur = conn.execute("UPDATE exercise SET chapter = ? WHERE id = ?",
+                               (chapter.strip(), ex_id))
+        else:
+            cur = conn.execute(
+                "UPDATE exercise SET chapter = ?, explanation = ? WHERE id = ?",
+                (chapter.strip(), explanation.strip(), ex_id))
+        return cur.rowcount > 0
+
+
 # ---------------------------------------------------------------- 作答记录
 def record_attempt(exercise_id, user_answer, is_correct):
     with get_conn() as conn:

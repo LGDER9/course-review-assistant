@@ -321,6 +321,32 @@ def _numeric_heading_ok(text):
     return len(rest) <= 12 and not re.search(r"[，。；！？]", rest)
 
 
+_CHAPTER_WORDS = re.compile(r"第\s*[0-9一二三四五六七八九十百零两]+\s*[章节讲部]|专题|Chapter|Part", re.I)
+
+
+def is_junk_chapter(name):
+    """
+    代码课件里，`3 + 4j`、`1 st_student`、`19 67208814672` 这种行会被误认成章节。
+    界面上把这些明显不是章节名字的滤掉，免得下拉框里全是乱码。
+    真章节（带「第X章 / 专题 / Chapter」）一律不动。
+    """
+    text = (name or "").strip()
+    if not text:
+        return False
+    if _CHAPTER_WORDS.search(text):
+        return False
+    if re.fullmatch(r"[\d\s.,:;+\-]*", text):
+        return True
+    if re.search(r"[=+*/<>{}[\]\\|^%_]", text):
+        return True
+    if re.search(r"[A-Za-z]", text) and not re.search(r"[\u4e00-\u9fff]", text):
+        return True
+    # 「3 字典」这种编号 + 一两个字的，是列表项不是章
+    if re.fullmatch(r"\d{1,2}\s*[\u4e00-\u9fff]{1,3}", text):
+        return True
+    return False
+
+
 def is_section_title(line):
     """
     小节级标题：「3.1 栈的定义」「第 3 节 栈」。

@@ -73,16 +73,6 @@ class FindTest(unittest.TestCase):
         self.assertEqual(entries[0]["qtype"], "填空")
 
 
-class ChapterTest(unittest.TestCase):
-    def test_nearest_page(self):
-        rows = [{"page_no": 2, "chapter": "第1章 绪论"},
-                {"page_no": 5, "chapter": "第2章 线性表"},
-                {"page_no": 9, "chapter": "第3章 栈"}]
-        self.assertEqual(slide_exercises.chapter_for_page(rows, 6), "第2章 线性表")
-        self.assertEqual(slide_exercises.chapter_for_page(rows, 20), "第3章 栈")
-        self.assertEqual(slide_exercises.chapter_for_page(rows, 1), "")
-
-
 class ImportTest(support.TempDBTest):
     def setUp(self):
         super().setUp()
@@ -91,30 +81,43 @@ class ImportTest(support.TempDBTest):
         db.add_knowledge(self.book["id"], "第1章 绪论", "数组是连续存储的线性表。", page_no=2)
         db.add_knowledge(self.book["id"], "第2章 线性表", "顺序表支持随机访问。", page_no=4)
 
-    def test_import_skips_no_answer_and_assigns_chapter(self):
+    def test_chapter_follows_file_name(self):
         with tempfile.TemporaryDirectory() as tmp:
-            rows, _hint = slide_exercises.read_slides(self._make_pptx(Path(tmp)), 1, 3)
-            # 直接复用 find + 入库逻辑，避免依赖真实文件里的版式
-            entries = slide_exercises.find_exercises(rows)
-            self.assertTrue(entries)
-            result = self._import_entries(entries)
-        self.assertEqual(result["added"], 3)
-        self.assertEqual(result["no_answer"], 1)
+            path = self._make_pptx(Path(tmp))
+            result = slide_exercises.import_from_pptx(self.book["id"], path, 1, 3)
+        self.assertEqual(result["chapter"], "例题")
         questions = db.list_exercises(self.book["id"])
         self.assertEqual(len(questions), 3)
-        chapters = {row["chapter"] for row in questions}
-        # 第 1 页前面没有知识点，定位不到章节；第 2、3 页归到最近的「第1章」
-        self.assertEqual(chapters, {"", "第1章 绪论"})
+        self.assertEqual({row["chapter"] for row in questions}, {"例题"})
+
+    def test_skips_no_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._make_pptx(Path(tmp))
+            result = slide_exercises.import_from_pptx(self.book["id"], path, 1, 3)
+        self.assertEqual(result["added"], 3)
+        self.assertEqual(result["no_answer"], 1)
 
     def test_duplicate_not_imported_twice(self):
-        entries = slide_exercises.find_exercises(_slides())
-        first = self._import_entries(entries)
-        second = self._import_entries(entries)
-        # 第 4 页的例2、第 6 页的课后作业都没写答案，不入库
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._make_pptx(Path(tmp))
+            first = slide_exercises.import_from_pptx(self.book["id"], path, 1, 3)
+            second = slide_exercises.import_from_pptx(self.book["id"], path, 1, 3)
         self.assertEqual(first["added"], 3)
-        self.assertEqual(first["no_answer"], 2)
         self.assertEqual(second["added"], 0)
         self.assertEqual(second["duplicate"], 3)
+        self.assertEqual(len(db.list_exercises(self.book["id"])), 3)
+
+    def test_reextract_repairs_wrong_chapter(self):
+        """以前抽乱的章节（「3 + 4j」那种），再抽一次就改回文件名，且不重复入库。"""
+        db.add_exercise(self.book["id"], "求数组 a[n] 中最大元素的比较次数。",
+                        "n-1 次", chapter="3 + 4j", qtype="简答")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._make_pptx(Path(tmp))
+            result = slide_exercises.import_from_pptx(self.book["id"], path, 1, 3)
+        self.assertEqual(result["chapter_fixed"], 1)
+        rows = [row for row in db.list_exercises(self.book["id"])
+                if "最大元素的比较次数" in row["question"]]
+        self.assertEqual(rows[0]["chapter"], "例题")
         self.assertEqual(len(db.list_exercises(self.book["id"])), 3)
 
     def test_import_from_pptx_file(self):
@@ -129,27 +132,6 @@ class ImportTest(support.TempDBTest):
         self.assertIn("PPT 第 2 页", row["explanation"])
 
     # ------------------------------------------------
-    def _import_entries(self, entries):
-        rows = db.list_knowledge(self.book["id"])
-        existing = {slide_exercises._norm(row["question"])
-                    for row in db.list_exercises(self.book["id"])}
-        result = {"added": 0, "duplicate": 0, "no_answer": 0,
-                  "found": len(entries), "examples": []}
-        for entry in entries:
-            if not entry["has_answer"] or not entry["question"]:
-                result["no_answer"] += 1
-                continue
-            key = slide_exercises._norm(entry["question"])
-            if key in existing:
-                result["duplicate"] += 1
-                continue
-            db.add_exercise(self.book["id"], entry["question"], entry["answer"],
-                            chapter=slide_exercises.chapter_for_page(rows, entry["page"]),
-                            qtype=entry["qtype"], options=entry["options"])
-            existing.add(key)
-            result["added"] += 1
-        return result
-
     def _make_pptx(self, folder):
         from pptx import Presentation
         from pptx.util import Inches

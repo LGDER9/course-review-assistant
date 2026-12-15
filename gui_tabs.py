@@ -709,6 +709,9 @@ class ImportTab(ttk.Frame):
 
         self._log(f"  读到 {result['pages']} 页，认出 {result['found']} 道题："
                   f"入库 {result['added']} 道")
+        self._log(f"  题目章节记为「{result['chapter'] or '未分章'}」（跟着 PPT 文件名走）")
+        if result.get("chapter_fixed"):
+            self._log(f"  有 {result['chapter_fixed']} 道旧题目的章节被改成了这个名字")
         if result["duplicate"]:
             self._log(f"  跳过 {result['duplicate']} 道：题库里已经有同样的题")
         if result["no_answer"]:
@@ -910,7 +913,7 @@ class QuizTab(ttk.Frame):
             # 一章还没录题，但知识点是有的——挖空自测要用到这些章节
             for row in db.chapters_of(book["id"]):
                 name = row["chapter"] or "未分章"
-                if name not in values:
+                if name not in values and not file_parser.is_junk_chapter(row["chapter"]):
                     values.append(name)
         self.chapter_box.configure(values=values)
         if keep in values:
