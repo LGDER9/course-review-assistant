@@ -21,32 +21,35 @@ PALETTES = {
     "mist": {
         "label": "冷白",
         "BG": "#eef1f4", "CARD": "#ffffff", "WASH": "#f4f6f9",
-        "MUTED": "#6b7280", "BLUE": "#274b6d", "RED": "#a8504a",
+        "MUTED": "#58636f", "BLUE": "#274b6d", "RED": "#a8504a",
         "GREEN": "#3d6b52", "ORANGE": "#a9782f", "INK": "#191c20",
         "BORDER": "#e4e7ec", "SOFT": "#eef1f5", "BLUE_DARK": "#1b3d59",
         "RED_DARK": "#833c37", "ORANGE_DARK": "#825a20", "GREEN_DARK": "#2c523d",
         "ACCENT_LIGHT": "#e9eff6", "GOLD": "#c07a45",
-        "HEADER": "#ffffff", "HEADER_MUTED": "#6b7280", "HEADER_INK": "#191c20",
+        "TAB_INK": "#3c4654",
+        "HEADER": "#ffffff", "HEADER_MUTED": "#58636f", "HEADER_INK": "#191c20",
     },
     "navy": {
         "label": "夜蓝",
         "BG": "#e9eef5", "CARD": "#ffffff", "WASH": "#f2f5fa",
-        "MUTED": "#64717f", "BLUE": "#244a75", "RED": "#a14b46",
+        "MUTED": "#56616e", "BLUE": "#244a75", "RED": "#a14b46",
         "GREEN": "#356753", "ORANGE": "#a3742c", "INK": "#121922",
         "BORDER": "#d9e0ea", "SOFT": "#e4ebf4", "BLUE_DARK": "#183453",
         "RED_DARK": "#7d3834", "ORANGE_DARK": "#7d571f", "GREEN_DARK": "#254c3c",
         "ACCENT_LIGHT": "#dde8f5", "GOLD": "#b9864a",
-        "HEADER": "#fbfcfe", "HEADER_MUTED": "#64717f", "HEADER_INK": "#121922",
+        "TAB_INK": "#354254",
+        "HEADER": "#fbfcfe", "HEADER_MUTED": "#56616e", "HEADER_INK": "#121922",
     },
     "sand": {
         "label": "暖砂",
         "BG": "#f6f2ea", "CARD": "#fffefb", "WASH": "#f7f3ec",
-        "MUTED": "#77706a", "BLUE": "#8a5a3b", "RED": "#a5504a",
+        "MUTED": "#6a625a", "BLUE": "#8a5a3b", "RED": "#a5504a",
         "GREEN": "#4b6b4f", "ORANGE": "#a8782c", "INK": "#221d18",
         "BORDER": "#e6ded1", "SOFT": "#efe8dc", "BLUE_DARK": "#6d452c",
         "RED_DARK": "#813d38", "ORANGE_DARK": "#7e5a20", "GREEN_DARK": "#3a5340",
         "ACCENT_LIGHT": "#f0e4d6", "GOLD": "#b07d3f",
-        "HEADER": "#fffdf9", "HEADER_MUTED": "#77706a", "HEADER_INK": "#221d18",
+        "TAB_INK": "#4a4038",
+        "HEADER": "#fffdf9", "HEADER_MUTED": "#6a625a", "HEADER_INK": "#221d18",
     },
 }
 DEFAULT_PALETTE = "mist"
@@ -72,6 +75,7 @@ GREEN_DARK = _ACTIVE["GREEN_DARK"]
 ACCENT_LIGHT = _ACTIVE["ACCENT_LIGHT"]
 GOLD = _ACTIVE["GOLD"]
 HEADER = _ACTIVE["HEADER"]
+TAB_INK = _ACTIVE["TAB_INK"]
 HEADER_MUTED = _ACTIVE["HEADER_MUTED"]
 HEADER_INK = _ACTIVE["HEADER_INK"]
 
@@ -126,19 +130,19 @@ def apply_theme(root):
     style.configure("TLabel", background=BG, foreground=INK)
     style.configure("Card.TFrame", background=CARD)
 
-    # 页签：未选中是浅灰底，选中是白底 + 蓝字
-    style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(2, 8, 2, 0),
+    # 页签：选中的用实心主色块压住画面，未选中的文字要够深，不能灰成一片
+    style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(2, 10, 2, 0),
                     lightcolor=BG, darkcolor=BG, bordercolor=BG, fieldbackground=BG)
-    style.configure("TNotebook.Tab", background=BG, foreground=MUTED,
-                    padding=(22, 11), font=FONT, borderwidth=0,
+    style.configure("TNotebook.Tab", background=BG, foreground=TAB_INK,
+                    padding=(24, 10), font=FONT, borderwidth=0,
                     lightcolor=BG, darkcolor=BG, bordercolor=BG)
     style.map("TNotebook.Tab",
               font=[("selected", ("Microsoft YaHei UI", 10, "bold"))],
-              background=[("selected", CARD)],
-              foreground=[("selected", BLUE)],
-              lightcolor=[("selected", CARD)],
-              darkcolor=[("selected", CARD)],
-              bordercolor=[("selected", CARD)])
+              background=[("selected", BLUE), ("active", ACCENT_LIGHT)],
+              foreground=[("selected", "#ffffff"), ("active", BLUE_DARK)],
+              lightcolor=[("selected", BLUE)],
+              darkcolor=[("selected", BLUE)],
+              bordercolor=[("selected", BLUE)])
 
     # 普通按钮（各页签里那些）
     style.configure("TButton", background=SOFT, foreground=INK, borderwidth=0,
@@ -155,13 +159,13 @@ def apply_theme(root):
               foreground=[("disabled", "#f2f6fa")])
 
     # 次要动作：白底描边感（没有边框，用浅灰底区分）
-    # 卡片右上角的小行动按钮：浅蓝底、深蓝字，比纯文字按钮更像“可以点”
-    style.configure("CardAction.TButton", background=ACCENT_LIGHT, foreground=BLUE,
-                    borderwidth=0, padding=(12, 5),
+    # 卡片右上角的小行动按钮：实心主色，主操作要一眼看到
+    style.configure("CardAction.TButton", background=BLUE, foreground="#ffffff",
+                    borderwidth=0, padding=(12, 6),
                     font=("Microsoft YaHei UI", 9, "bold"))
     style.map("CardAction.TButton",
-              background=[("active", "#dbe6f2"), ("disabled", SOFT)],
-              foreground=[("active", BLUE_DARK), ("disabled", MUTED)])
+              background=[("active", BLUE_DARK), ("disabled", SOFT)],
+              foreground=[("active", "#ffffff"), ("disabled", MUTED)])
 
     style.configure("Ghost.TButton", background=CARD, foreground=INK,
                     borderwidth=0, padding=(14, 8), font=FONT)
@@ -206,7 +210,7 @@ def apply_theme(root):
     # 表格：行高比默认高一些，表头浅灰、选中行浅蓝
     style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK,
                     borderwidth=0, rowheight=30, font=FONT)
-    style.configure("Treeview.Heading", background=SOFT, foreground=MUTED,
+    style.configure("Treeview.Heading", background=SOFT, foreground=BLUE,
                     font=("Microsoft YaHei UI", 9, "bold"), relief="flat",
                     borderwidth=0, padding=(6, 9))
     style.map("Treeview",

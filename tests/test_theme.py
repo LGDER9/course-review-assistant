@@ -30,6 +30,27 @@ class PaletteTest(unittest.TestCase):
             self.assertIn("label", item)
             self.assertIn("HEADER_INK", item)
 
+    @staticmethod
+    def _luminance(color):
+        values = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        values = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+                  for v in values]
+        return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2]
+
+    def _contrast(self, front, back):
+        a, b = self._luminance(front), self._luminance(back)
+        high, low = max(a, b), min(a, b)
+        return (high + 0.05) / (low + 0.05)
+
+    def test_secondary_text_is_readable(self):
+        """提示语再淡也不能淡到看不清：正文对比度至少 4.5，页签至少 7。"""
+        for name, item in ui_widgets.PALETTES.items():
+            self.assertGreaterEqual(self._contrast(item["MUTED"], item["BG"]), 4.5, name)
+            self.assertGreaterEqual(self._contrast(item["TAB_INK"], item["BG"]), 7.0, name)
+            self.assertGreaterEqual(self._contrast("#ffffff", item["BLUE"]), 4.5, name)
+            self.assertGreaterEqual(
+                self._contrast(item["HEADER_MUTED"], item["HEADER"]), 4.5, name)
+
     def test_switch_updates_every_module(self):
         ui_widgets.use_palette("sand")
         self.assertEqual(gui_tabs.BG, ui_widgets.PALETTES["sand"]["BG"])

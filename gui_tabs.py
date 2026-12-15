@@ -1546,8 +1546,8 @@ class StatsTab(ttk.Frame):
         # 近 7 天复习量：一条小柱状图，比只看「已复习 N 条」更有感觉
         trend_card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         trend_card.pack(fill="x", padx=24, pady=(10, 0))
-        tk.Label(trend_card, text="近 7 天复习量", fg=MUTED, bg=CARD,
-                 font=FONT_SMALL).pack(anchor="w", padx=16, pady=(10, 0))
+        tk.Label(trend_card, text="近 7 天复习量", fg=BLUE, bg=CARD,
+                 font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=16, pady=(10, 0))
         self.trend = tk.Canvas(trend_card, height=88, bg=CARD, highlightthickness=0)
         self.trend.pack(fill="x", padx=10, pady=(2, 8))
         self.trend.bind("<Configure>", lambda _e: self._draw_trend())
@@ -1561,8 +1561,8 @@ class StatsTab(ttk.Frame):
         table_card.pack(side="left", fill="both", expand=True)
         head = tk.Frame(table_card, bg=CARD)
         head.pack(fill="x", padx=16, pady=(10, 0))
-        tk.Label(head, text="章节正确率（越低越该补，排在上面）", fg=MUTED,
-                 bg=CARD, font=FONT_SMALL).pack(side="left")
+        tk.Label(head, text="章节正确率（越低越该补，排在上面）", fg=BLUE,
+                 bg=CARD, font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
         ttk.Button(head, text="练这一章", style="CardAction.TButton",
                    command=self.drill).pack(side="right")
         tk.Label(head, text="双击也行", fg=MUTED, bg=CARD,
@@ -1590,8 +1590,8 @@ class StatsTab(ttk.Frame):
                               highlightthickness=1)
         paper_card.pack(side="left", fill="y", padx=(12, 0))
         paper_card.pack_propagate(False)
-        tk.Label(paper_card, text="最近模拟卷", fg=MUTED, bg=CARD,
-                 font=FONT_SMALL).pack(anchor="w", padx=14, pady=(10, 0))
+        tk.Label(paper_card, text="最近模拟卷", fg=BLUE, bg=CARD,
+                 font=("Microsoft YaHei UI", 9, "bold")).pack(anchor="w", padx=14, pady=(10, 0))
         paper_columns = ("time", "score", "right", "duration")
         self.paper_tree = ttk.Treeview(paper_card, columns=paper_columns,
                                        show="headings", height=6)
