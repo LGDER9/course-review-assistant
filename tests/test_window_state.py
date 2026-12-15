@@ -41,6 +41,8 @@ class WindowStateTest(unittest.TestCase):
         self.assertEqual(pick_book_index(books, "DS-001"), 0)
         self.assertEqual(pick_book_index(books, "已经删了"), 0)
         self.assertEqual(pick_book_index([], "001"), 0)
+        # 没存过偏好时落在最近新建的那本，而不是永远第一本
+        self.assertEqual(pick_book_index(books, None), 1)
 
     def test_book_choice_persists(self):
         old = app_state.current_book_code

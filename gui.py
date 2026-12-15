@@ -26,7 +26,11 @@ from ui_widgets import (
 
 
 def pick_book_index(books, want):
-    """按教材编号找下拉框位置；编号没了（书被删）就回到第一本。"""
+    """按教材编号找下拉框位置；没有偏好就停在最近新建的那本，编号没了（书被删）再回第一本。"""
+    if not books:
+        return 0
+    if not want:
+        return len(books) - 1
     for index, row in enumerate(books):
         if row["book_code"] == want:
             return index
