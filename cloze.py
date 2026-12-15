@@ -3,7 +3,7 @@
 cloze.py —— 不用录题也能练：把知识点正文里的术语挖掉
 
 导入课件之后、题库还空着的那几天，是这个工具最该能练的时候。
-这一层直接从知识点正文里挑一个术语挖成「＿＿」，让人默写：
+这一层直接从知识点正文里挑一个术语挖成「【　　】」，让人默写：
 
     顺序表是用一段地址连续的存储单元依次存放线性表的数据元素……
         ↓
@@ -21,12 +21,14 @@ import re
 import questions
 from console import normalize_answer
 
-BLANK = "＿"   # 全角下划线，按答案字数重复，不会拉成一条长线
+BLANK_OPEN = "【"
+BLANK_FILL = "　"
+BLANK_CLOSE = "】"
 
 
 def blank_for(term):
-    """横线长度跟答案字数一致：两个字就是「＿＿」，五个字就是「＿＿＿＿＿」。"""
-    return BLANK * max(2, len(term or ""))
+    """方框宽度跟答案字数走：两个字是「【　　】」，五个字是「【　　　　】」。"""
+    return BLANK_OPEN + BLANK_FILL * max(2, len(term or "")) + BLANK_CLOSE
 
 # 这些是问句兜底词，不是真术语，拿来挖空没意义
 STOP_TERMS = {
@@ -109,7 +111,7 @@ def _shorten(content, term, limit=160):
 def make(point):
     """
     从一条知识点做一道挖空题。做不出来（没术语）返回 None，
-    调用方跳过就行，不要硬造一道「＿＿是什么」的题。
+    调用方跳过就行，不要硬造一道「【　　】是什么」的题。
     """
     content = (point["content"] or "").strip()
     if len(content) < 12:
@@ -124,9 +126,9 @@ def make(point):
     blanks = body.count(blank)
     unit = "个字符" if term.isascii() else "个字"
     if blanks == 1:
-        tip = f"补上横线处的词（{len(term)} {unit}）："
+        tip = f"补上方框里的词（{len(term)} {unit}）："
     else:
-        tip = f"补上横线处的词（同一个 {len(term)} {unit}，共 {blanks} 处）："
+        tip = f"补上方框里的词（同一个 {len(term)} {unit}，共 {blanks} 处）："
     return {
         "question": f"{tip}\n{body}",
         "answer": term,

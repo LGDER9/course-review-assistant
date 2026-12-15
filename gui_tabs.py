@@ -1374,7 +1374,7 @@ class QuizTab(ttk.Frame):
         else:
             self.wrong += 1
 
-        lines = ["✓ 答对了" if ok else "✗ 差一点，横线上是「%s」" % question["answer"]]
+        lines = ["✓ 答对了" if ok else "✗ 差一点，方框里是「%s」" % question["answer"]]
         where = f"第 {question['page']} 页" if _row_get(question, "page") else "原文"
         lines.append(f"原文位置：{where}")
         if not ok:

@@ -26,7 +26,7 @@ class MakeTest(DemoDataTest):
         self.assertIsNotNone(point, "演示数据里没有顺序表那条")
         item = cloze.make(point)
         self.assertIsNotNone(item)
-        self.assertIn(cloze.BLANK, item["question"])
+        self.assertIn(cloze.blank_for(item["answer"]), item["question"])
         self.assertEqual(item["question"].count(cloze.blank_for(item["answer"])), 1, "一条只挖一个空")
         self.assertIn(item["answer"], point["content"])
         self.assertNotIn(item["answer"], item["question"])
@@ -127,7 +127,7 @@ class BuildTest(DemoDataTest):
     def test_every_item_is_answerable(self):
         for item in cloze.build(self.book_id, limit=8):
             self.assertTrue(item["answer"])
-            self.assertIn(cloze.BLANK, item["question"])
+            self.assertIn(cloze.blank_for(item["answer"]), item["question"])
             self.assertNotIn("____是什么", item["question"])
 
 
