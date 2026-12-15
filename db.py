@@ -448,33 +448,37 @@ def add_exercise(textbook_id, question, answer, chapter="", qtype="简答",
         return cur.lastrowid
 
 
+def _with_chapter(sql, args, chapter):
+    """把「未分章」翻成空字符串条件。
+
+    界面下拉框里显示「未分章」，库里存的是 ''；直接拿「未分章」去等值比较
+    永远查不到题，用户会以为这一章是空的。
+    """
+    if not chapter:
+        return sql, args
+    if chapter == "未分章":
+        return sql + " AND TRIM(COALESCE(chapter, '')) = ''", args
+    return sql + " AND chapter = ?", args + [chapter]
+
+
 def list_exercises(textbook_id, chapter=None):
-    sql = "SELECT * FROM exercise WHERE textbook_id = ?"
-    args = [textbook_id]
-    if chapter:
-        sql += " AND chapter = ?"
-        args.append(chapter)
+    sql, args = _with_chapter("SELECT * FROM exercise WHERE textbook_id = ?",
+                              [textbook_id], chapter)
     sql += " ORDER BY id"
     with get_conn() as conn:
         return conn.execute(sql, args).fetchall()
 
 
 def count_exercises(textbook_id, chapter=None):
-    sql = "SELECT COUNT(*) AS c FROM exercise WHERE textbook_id = ?"
-    args = [textbook_id]
-    if chapter:
-        sql += " AND chapter = ?"
-        args.append(chapter)
+    sql, args = _with_chapter("SELECT COUNT(*) AS c FROM exercise WHERE textbook_id = ?",
+                              [textbook_id], chapter)
     with get_conn() as conn:
         return conn.execute(sql, args).fetchone()["c"]
 
 
 def random_exercises(textbook_id, limit=5, chapter=None):
-    sql = "SELECT * FROM exercise WHERE textbook_id = ?"
-    args = [textbook_id]
-    if chapter:
-        sql += " AND chapter = ?"
-        args.append(chapter)
+    sql, args = _with_chapter("SELECT * FROM exercise WHERE textbook_id = ?",
+                              [textbook_id], chapter)
     sql += " ORDER BY RANDOM() LIMIT ?"
     args.append(int(limit))
     with get_conn() as conn:

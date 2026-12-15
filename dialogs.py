@@ -432,7 +432,8 @@ class WrongBookWindow(tk.Toplevel):
         ):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="center" if key != "question" else "w")
-        self.tree.pack(fill="both", expand=False, padx=14, pady=6)
+        # 列表吃掉多出来的高度：题库几十上百道时，固定 9 行不够看
+        self.tree.pack(fill="both", expand=True, padx=14, pady=6)
         self.tree.bind("<<TreeviewSelect>>", self._show)
         self.tree.bind("<Double-1>", lambda _e: self.edit())
 
@@ -614,12 +615,13 @@ class BankWindow(tk.Toplevel):
         ):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, anchor="center" if key != "question" else "w")
-        self.tree.pack(fill="both", expand=False, padx=14, pady=6)
+        # 列表吃掉多出来的高度：题库几十上百道时，固定 9 行不够看
+        self.tree.pack(fill="both", expand=True, padx=14, pady=6)
         self.tree.bind("<<TreeviewSelect>>", self._show)
 
         self.detail = read_only_text(self, height=8, bg=CARD)
         self.detail.configure(highlightthickness=1, highlightbackground=BORDER)
-        self.detail.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        self.detail.pack(fill="x", expand=False, padx=14, pady=(0, 8))
 
         buttons = tk.Frame(self, bg=BG)
         buttons.pack(fill="x", padx=14, pady=(0, 12))

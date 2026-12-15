@@ -91,6 +91,13 @@ class ChapterDrillTest(DemoDataTest):
         self.assertEqual(rows["第7章 查找"]["bank"], 1)
         self.assertEqual(rows[self.chapter]["total"], 2, "练过的章节要带作答数")
 
+    def test_unfiled_chapter_filter_works_in_quiz_queries(self):
+        blank = db.add_exercise(self.book_id, "没分章的题", "答案", chapter="", qtype="简答")
+        self.assertEqual([r["id"] for r in db.list_exercises(self.book_id, "未分章")], [blank])
+        self.assertEqual(db.count_exercises(self.book_id, "未分章"), 1)
+        self.assertEqual([r["id"] for r in db.random_exercises(self.book_id, 5, "未分章")],
+                         [blank])
+
     def test_empty_chapter_returns_nothing(self):
         self.assertEqual(db.chapter_drill(self.book_id, "第99章 不存在", size=5), [])
 
