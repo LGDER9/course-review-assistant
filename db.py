@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS exercise (
     options     TEXT DEFAULT '',
     answer      TEXT NOT NULL,
     explanation TEXT DEFAULT '',
+    image       TEXT DEFAULT '',
     created_at  TEXT NOT NULL,
     FOREIGN KEY (textbook_id) REFERENCES textbook(id) ON DELETE CASCADE
 );
@@ -130,6 +131,11 @@ def _ensure_column(conn, table, column, ddl):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
+EXERCISE_MIGRATIONS = [
+    ("image", "TEXT DEFAULT ''"),   # 题目配图，存相对 data/ 的路径；老库启动时补列
+]
+
+
 def init_db():
     """建表，重复调用不会出错；顺便给老数据库补列。"""
     with get_conn() as conn:
@@ -137,6 +143,8 @@ def init_db():
         conn.executescript(SCHEMA)
         for column, ddl in MIGRATIONS:
             _ensure_column(conn, "knowledge_point", column, ddl)
+        for column, ddl in EXERCISE_MIGRATIONS:
+            _ensure_column(conn, "exercise", column, ddl)
 
 
 def today():
@@ -396,13 +404,13 @@ def exercise_chapters(textbook_id):
 
 # ---------------------------------------------------------------- 习题
 def add_exercise(textbook_id, question, answer, chapter="", qtype="简答",
-                 options="", explanation="", kp_id=None):
+                 options="", explanation="", kp_id=None, image=""):
     with get_conn() as conn:
         cur = conn.execute(
             "INSERT INTO exercise (textbook_id, kp_id, chapter, qtype, question, options,"
-            " answer, explanation, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            " answer, explanation, image, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (textbook_id, kp_id, chapter.strip(), qtype, question.strip(),
-             options.strip(), answer.strip(), explanation.strip(), now()),
+             options.strip(), answer.strip(), explanation.strip(), (image or "").strip(), now()),
         )
         return cur.lastrowid
 
@@ -443,6 +451,13 @@ def random_exercises(textbook_id, limit=5, chapter=None):
 def delete_exercise(ex_id):
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM exercise WHERE id = ?", (ex_id,))
+        return cur.rowcount > 0
+
+
+def update_exercise_image(ex_id, image):
+    with get_conn() as conn:
+        cur = conn.execute("UPDATE exercise SET image = ? WHERE id = ?",
+                           ((image or "").strip(), ex_id))
         return cur.rowcount > 0
 
 

@@ -146,5 +146,65 @@ class ImportTest(support.TempDBTest):
         return path
 
 
+class ImageTest(support.TempDBTest):
+    """物理题离不开图：嵌入的图片要抽出来，抽不到就靠整页导出（这里只测嵌图路径）。"""
+
+    def setUp(self):
+        super().setUp()
+        db.add_textbook("PH-1", "大学物理")
+        self.book = db.get_textbook("PH-1")
+
+    def test_embedded_picture_attached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._physics_pptx(Path(tmp), with_picture=True)
+            result = slide_exercises.import_from_pptx(
+                self.book["id"], path, 1, 3, render_images=False)
+            row = db.list_exercises(self.book["id"])[0]
+            saved = Path(db.DB_PATH).parent / row["image"]
+            self.assertTrue(saved.exists())
+        self.assertEqual(result["with_image"], 1)
+        self.assertTrue(row["image"].startswith("images/"))
+
+    def test_no_picture_no_render(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._physics_pptx(Path(tmp), with_picture=False)
+            result = slide_exercises.import_from_pptx(
+                self.book["id"], path, 1, 3, render_images=False)
+        self.assertEqual(result["added"], 1)
+        self.assertEqual(result["with_image"], 0)
+        self.assertEqual(db.list_exercises(self.book["id"])[0]["image"], "")
+
+    def test_duplicate_backfills_missing_image(self):
+        db.add_exercise(self.book["id"], "如图，求物块沿斜面下滑的加速度。",
+                        "a=g sinθ", chapter="物理例题")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._physics_pptx(Path(tmp), with_picture=True)
+            result = slide_exercises.import_from_pptx(
+                self.book["id"], path, 1, 3, render_images=False)
+        row = db.list_exercises(self.book["id"])[0]
+        self.assertEqual(result["added"], 0)
+        self.assertTrue(row["image"])
+        self.assertEqual(len(db.list_exercises(self.book["id"])), 1)
+
+    def _physics_pptx(self, folder, with_picture=True):
+        from PIL import Image, ImageDraw
+        from pptx import Presentation
+        from pptx.util import Inches
+
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        box = slide.shapes.add_textbox(Inches(0.4), Inches(0.2), Inches(9), Inches(1.2))
+        box.text_frame.text = "例1：如图，求物块沿斜面下滑的加速度。\n解：a=g sinθ"
+        if with_picture:
+            fig = folder / "fig.png"
+            image = Image.new("RGB", (320, 180), "white")
+            ImageDraw.Draw(image).rectangle([20, 20, 300, 160], outline="black", width=4)
+            image.save(fig)
+            slide.shapes.add_picture(str(fig), Inches(1), Inches(1.6), width=Inches(3))
+        path = folder / "物理例题.pptx"
+        prs.save(str(path))
+        return path
+
+
 if __name__ == "__main__":
     unittest.main()

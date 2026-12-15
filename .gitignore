@@ -25,3 +25,4 @@ config_secret.py
 .vscode/
 .idea/
 .DS_Storedata/*.csv
+data/images/

@@ -574,10 +574,13 @@ class ImportTab(ttk.Frame):
         tk.Label(ex_bar, text="到", fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=4)
         ttk.Entry(ex_bar, textvariable=self.page_to, width=5, font=FONT).pack(side="left")
         tk.Label(ex_bar, text="（留空=最后一页）", fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=4)
+        self.with_images = tk.BooleanVar(value=True)
+        ttk.Checkbutton(ex_bar, text="连图一起抽", variable=self.with_images).pack(
+            side="left", padx=(8, 0))
         ttk.Button(ex_bar, text="从 PPT 抽例题入题库…", style="Ghost.TButton",
                    command=self.import_slide_exercises).pack(side="left", padx=(10, 8))
-        tk.Label(ex_bar, text="只认带题号、且有「解 / 答」的题。", fg=MUTED, bg=BG,
-                 font=FONT_SMALL).pack(side="left")
+        tk.Label(ex_bar, text="带题号且有「解 / 答」才抽；图取不到就截整页。",
+                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left")
 
         data_bar = tk.Frame(self, bg=BG)
         data_bar.pack(fill="x", padx=24, pady=(0, 10))
@@ -702,7 +705,14 @@ class ImportTab(ttk.Frame):
         self._log(f"从 {Path(path).name} 抽例题（{scope}）…")
         self.update()
         book = self.app.book
-        result = slide_exercises.import_from_pptx(book["id"], Path(path), start, end)
+        self.configure(cursor="watch")
+        self.update()
+        try:
+            result = slide_exercises.import_from_pptx(
+                book["id"], Path(path), start, end,
+                render_images=bool(self.with_images.get()))
+        finally:
+            self.configure(cursor="")
         if not result["pages"]:
             self._log(f"  ✗ 这几页没有读到文字（{result['slides_hint']}）。")
             return
@@ -717,6 +727,14 @@ class ImportTab(ttk.Frame):
         if result["no_answer"]:
             self._log(f"  跳过 {result['no_answer']} 道：只有题目没写答案（答案是空的没法判分），"
                       "想留的话可以用「录入习题…」自己补答案")
+        if result["with_image"]:
+            note = f"，其中 {result['with_image']} 道带图"
+            if result["rendered_pages"]:
+                note += f"（{result['rendered_pages']} 张是 PowerPoint 导的整页）"
+            self._log("  " + note.lstrip("，"))
+        elif result["found"]:
+            self._log("  没有配上图：这几页既没有嵌入图片，整页导出也没成功"
+                      "（需要本机装 PowerPoint）。")
         for entry in result["examples"]:
             text = " ".join(entry["question"].split())
             self._log(f"    · 第 {entry['page']} 页 {entry['label']}（{entry['qtype']}）{text[:36]}")
@@ -871,6 +889,9 @@ class QuizTab(ttk.Frame):
                                        wraplength=980, justify="left", anchor="w")
         self.question_label.pack(fill="x", padx=26, pady=(22, 10))
 
+        self.image_frame = tk.Frame(card, bg=CARD)
+        self.image_frame.pack(fill="x", padx=26, pady=(0, 4))
+
         self.options_frame = tk.Frame(card, bg=CARD)
         self.options_frame.pack(fill="x", padx=26)
 
@@ -924,6 +945,41 @@ class QuizTab(ttk.Frame):
     # ------------------------------------------------
     def _set_feedback(self, text):
         set_text(self.feedback, text)
+
+    def _show_image(self, rel_path):
+        """题目配图：缩到卡片宽度内显示，点一下用系统看图工具打开原图。"""
+        for child in self.image_frame.winfo_children():
+            child.destroy()
+        self._image_ref = None
+        if not rel_path:
+            return
+        path = Path(db.DB_PATH).parent / rel_path
+        if not path.exists():
+            return
+        try:
+            from PIL import Image, ImageTk
+            image = Image.open(path)
+            image.thumbnail((640, 160))
+            photo = ImageTk.PhotoImage(image)
+        except Exception:
+            return
+        holder = tk.Frame(self.image_frame, bg=CARD)
+        holder.pack(anchor="w", pady=(0, 2))
+        label = tk.Label(holder, image=photo, bg=CARD, cursor="hand2",
+                         highlightbackground=BORDER, highlightthickness=1)
+        label.pack(anchor="w")
+        label.bind("<Button-1>", lambda _e: self._open_image(path))
+        tk.Label(holder, text="点图看大图", fg=MUTED, bg=CARD, font=FONT_SMALL).pack(
+            anchor="w", pady=(2, 0))
+        self._image_ref = photo      # PhotoImage 不挂住会被回收，图就白了
+
+    @staticmethod
+    def _open_image(path):
+        try:
+            import os
+            os.startfile(str(path))      # Windows 交给默认看图程序
+        except Exception:
+            pass
 
     def _clear_options(self):
         for child in self.options_frame.winfo_children():
@@ -1069,6 +1125,7 @@ class QuizTab(ttk.Frame):
             self.mode = "done"
             self.progress_label.configure(text="")
             self.question_label.configure(text="这一轮做完了。")
+            self._show_image("")
             wrong = getattr(self, "wrong", 0)
             summary = (f"本次得分：{self.correct}/{len(self.questions)}　"
                        f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%")
@@ -1104,6 +1161,7 @@ class QuizTab(ttk.Frame):
                     tk.Label(self.options_frame, text=line.strip(), font=FONT,
                              bg=CARD, anchor="w").pack(fill="x")
 
+        self._show_image(_row_get(question, "image"))
         self._set_feedback("写完答案点「提交」，这里会显示批改：命中了哪些要点、漏了什么、得几分。")
         self.answer_entry.focus_set()
 
