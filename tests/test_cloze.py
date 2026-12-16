@@ -66,6 +66,7 @@ class MakeTest(DemoDataTest):
         self.assertIn("constant", item["question"])
         self.assertIn("2 个字", item["question"])
         self.assertNotIn("整型", item["question"], "后面的句子不该跟着搬进来")
+        self.assertNotIn("整型", item["content"], "反馈里的原文也只留这一句")
         self.assertEqual(item["answer"], "常量")
 
     def test_compound_phrase_is_rejected(self):
@@ -129,6 +130,18 @@ class BuildTest(DemoDataTest):
             self.assertTrue(item["answer"])
             self.assertIn(cloze.blank_for(item["answer"]), item["question"])
             self.assertNotIn("____是什么", item["question"])
+
+    def test_due_points_come_before_future_ones(self):
+        # 排到以后的知识点不该插在到期队列前面：挖空要和「今日复习」同一条队
+        point = db.list_knowledge(self.book_id)[0]
+        with db.get_conn() as conn:
+            conn.execute("UPDATE knowledge_point SET due_date = ? WHERE id = ?",
+                         ("2099-01-01", point["id"]))
+        items = cloze.build(self.book_id, limit=6)
+        self.assertTrue(items)
+        self.assertTrue(all(item["due"] for item in items))
+        self.assertNotIn(point["id"], [item["kp_id"] for item in items])
+        self.assertIn("content", items[0], "反馈要能显示完整原句")
 
 
 if __name__ == "__main__":

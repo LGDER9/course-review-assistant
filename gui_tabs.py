@@ -78,6 +78,9 @@ class ReviewTab(ttk.Frame):
         self.undo_btn.pack(side="right", padx=(0, 8), pady=(6, 0))
         self.undo_btn.state(["disabled"])
 
+        ttk.Button(head, text="挖空热身", style="Ghost.TButton",
+                   command=self.start_cloze).pack(side="right", padx=(0, 8), pady=(6, 0))
+
         # 目标进度单独一行，细一点，不跟数字抢
         goal_row = tk.Frame(self, bg=BG)
         goal_row.pack(fill="x", padx=24, pady=(2, 0))
@@ -156,6 +159,11 @@ class ReviewTab(ttk.Frame):
 
         self.note_label = tk.Label(inner, text="", fg=MUTED, bg=CARD, font=FONT_SMALL, anchor="w")
         self.note_label.pack(fill="x", pady=(10, 0))
+
+    def start_cloze(self):
+        """从今日复习直接切到挖空：先拿到期知识点过一遍，再回来看完整卡片。"""
+        self.app.notebook.select(self.app.tab_quiz)
+        self.app.tab_quiz.start_cloze()
 
     # ------------------------------------------------
     def refresh(self):
@@ -870,7 +878,7 @@ class QuizTab(ttk.Frame):
         self.size_box.pack(side="left", padx=8)
         ttk.Button(top, text="开始自测", style="Primary.TButton",
                    command=self.start).pack(side="left", padx=4)
-        ttk.Button(top, text="挖空自测", style="Ghost.TButton",
+        ttk.Button(top, text="挖空复习", style="Ghost.TButton",
                    command=self.start_cloze).pack(side="left")
         ttk.Button(top, text="出模拟卷…", style="Ghost.TButton",
                    command=self.open_paper).pack(side="left")
@@ -889,8 +897,10 @@ class QuizTab(ttk.Frame):
                    command=self.open_wrong_book).pack(side="left", padx=8)
         ttk.Button(tools, text="题库…", style="Ghost.TButton",
                    command=self.open_bank).pack(side="left")
-        tk.Label(tools, text="题库不够时在这里补录；做错的题会进错题本。",
-                 fg=MUTED, bg=BG, font=FONT_SMALL).pack(side="left", padx=6)
+        self.tools_hint = tk.Label(
+            tools, text="题库不够时在这里补录；做错的题会进错题本。",
+            fg=MUTED, bg=BG, font=FONT_SMALL)
+        self.tools_hint.pack(side="left", padx=6)
 
         card = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         card.pack(fill="both", expand=True, padx=24, pady=(8, 18))
@@ -1103,6 +1113,10 @@ class QuizTab(ttk.Frame):
         self.position = 0
         self.correct = 0
         self.wrong = 0
+        self.skipped = 0
+        self.cloze_revealed = 0
+        self.cloze_graded = False
+        self.tools_hint.configure(text="题库不够时在这里补录；做错的题会进错题本。")
         self._show_question()
 
     def start_paper(self, data):
@@ -1120,6 +1134,7 @@ class QuizTab(ttk.Frame):
         self.correct = 0
         self.wrong = 0
         self.skipped = 0
+        self.tools_hint.configure(text="题库不够时在这里补录；做错的题会进错题本。")
         self._show_question()
 
     def start_drill(self, chapter, size=5):
@@ -1142,6 +1157,7 @@ class QuizTab(ttk.Frame):
         self.correct = 0
         self.wrong = 0
         self.skipped = 0
+        self.tools_hint.configure(text="题库不够时在这里补录；做错的题会进错题本。")
         self._show_question()
         try:
             self.app.notebook.select(self)
@@ -1177,7 +1193,15 @@ class QuizTab(ttk.Frame):
         self.correct = 0
         self.wrong = 0
         self.skipped = 0
+        self.cloze_revealed = 0
+        self.cloze_graded = False
+        self.tools_hint.configure(
+            text="挖空复习：先拿今天到期的知识点填空，答完按 1/2/3 打分，和「今日复习」共用排期。")
         self._show_question()
+        try:
+            self.app.notebook.select(self)
+        except Exception:
+            pass
 
     def _show_question(self):
         self._clear_options()
@@ -1213,16 +1237,24 @@ class QuizTab(ttk.Frame):
                     summary += "\n\n这次成绩已记到「学习统计 → 最近模拟卷」。"
                 if wrong:
                     summary += "\n\n错题对应的原文已经放回明天的复习队列，明天会自动出现。"
+            elif self.round_kind == "cloze":
+                summary = (f"这轮挖空复习：{len(self.questions)} 条，"
+                           f"答对 {self.correct} 条")
+                if self.cloze_revealed:
+                    summary += f"，看答案 {self.cloze_revealed} 条"
+                summary += ("\n\n打过分的条目已经写进「今日复习」："
+                            "忘了的明天再来，模糊和记得的按间隔往后排。")
             else:
                 summary = (f"本次得分：{self.correct}/{len(self.questions)}　"
                            f"正确率 {self.correct / max(1, len(self.questions)) * 100:.0f}%")
-                if self.round_kind == "cloze":
-                    summary += "\n\n挖空练的是原文里的术语，不计入题库正确率，也不会改动复习计划。"
-                elif wrong:
+                if wrong:
                     summary += "\n\n错题对应的原文已经放回明天的复习队列，明天会自动出现。"
             if skipped:
-                summary += f"\n跳过 {skipped} 题：不计分，也不会进错题本。"
-            elif not wrong:
+                if self.round_kind == "cloze":
+                    summary += f"\n跳过 {skipped} 条：没有打分，也就不会改动复习计划。"
+                else:
+                    summary += f"\n跳过 {skipped} 题：不计分，也不会进错题本。"
+            elif self.round_kind != "cloze" and not wrong:
                 summary += "\n\n全对，没有错题需要回流。"
             self._set_feedback(summary)
             self.submit_btn.configure(state="disabled")
@@ -1243,11 +1275,18 @@ class QuizTab(ttk.Frame):
         elif self.round_kind == "drill":
             self.progress_label.configure(
                 text=f"章节小测　第 {self.position + 1} / {len(self.questions)} 题")
+        elif self.round_kind == "cloze":
+            tag = "今天到期" if _row_get(self.current, "due") else "新内容热身"
+            self.progress_label.configure(
+                text=f"挖空复习　第 {self.position + 1} / {len(self.questions)} 条　·　{tag}")
         else:
             self.progress_label.configure(text=f"第 {self.position + 1} / {len(self.questions)} 题")
 
         question = self.current
-        head = f"[{question['chapter'] or '未分章'}]　{question['qtype']}\n\n{question['question']}"
+        if self.round_kind == "cloze":
+            head = f"[{question['chapter'] or '未分章'}]　挖空复习\n\n{question['question']}"
+        else:
+            head = f"[{question['chapter'] or '未分章'}]　{question['qtype']}\n\n{question['question']}"
         if _row_get(question, "page"):
             head += f"\n（原文第 {question['page']} 页）"
         self.question_label.configure(text=head)
@@ -1259,7 +1298,13 @@ class QuizTab(ttk.Frame):
                              bg=CARD, anchor="w").pack(fill="x")
 
         self._show_image(_row_get(question, "image"))
-        self._set_feedback("写完答案点「提交」，这里会显示批改：命中了哪些要点、漏了什么、得几分。")
+        if self.round_kind == "cloze":
+            self._set_feedback("先自己填方框；不会就点「不会，看答案」。"
+                               "答完按 1 忘了 / 2 模糊 / 3 记得 打分，这条会写进今日复习。")
+            ttk.Button(self.judge_frame, text="不会，看答案", style="Ghost.TButton",
+                       command=self.reveal_cloze).pack(side="left", padx=(0, 8))
+        else:
+            self._set_feedback("写完答案点「提交」，这里会显示批改：命中了哪些要点、漏了什么、得几分。")
         self.answer_entry.focus_set()
 
     def skip(self):
@@ -1366,29 +1411,86 @@ class QuizTab(ttk.Frame):
         ttk.Button(self.judge_frame, text="下一题", style="Primary.TButton",
                    command=self._next).pack(side="left", pady=4)
 
-    def _finish_cloze(self, ok):
-        """挖空题不写进题库，也不改题库正确率；只在这里给反馈。"""
+    def reveal_cloze(self):
+        """不会就摊牌：把答案和原句摆出来，再按真实回忆程度打分。"""
+        if self.mode != "answering" or not self.current:
+            return
+        self._finish_cloze(False, revealed=True)
+
+    def _finish_cloze(self, ok, revealed=False):
+        """挖空答完先给原文和答案，再用 1/2/3 写进和「今日复习」同一套 SRS。"""
         question = self.current
+        self.cloze_graded = False
         if ok:
             self.correct += 1
+        elif revealed:
+            self.cloze_revealed += 1
         else:
             self.wrong += 1
 
-        lines = ["✓ 答对了" if ok else "✗ 差一点，方框里是「%s」" % question["answer"]]
+        if ok:
+            lines = [f"✓ 答对了，方框里是「{question['answer']}」"]
+        elif revealed:
+            lines = [f"方框里是「{question['answer']}」"]
+        else:
+            lines = [f"✗ 差一点，方框里是「{question['answer']}」"]
+        content = _row_get(question, "content")
+        if content:
+            lines.append(f"原文：{content}")
         where = f"第 {question['page']} 页" if _row_get(question, "page") else "原文"
-        lines.append(f"原文位置：{where}")
-        if not ok:
-            lines.append("去「知识点检索」搜这个词，可以看到完整段落和前后文，"
-                         "比断章取义地背一句更有用。")
-        lines.append("（挖空题不计入题库正确率，算的是这一轮的命中数）")
+        lines.append(f"来源：{where} · {question['chapter'] or '未分章'}")
+        lines.append("给这条打个分：1 忘了（明天再来） / 2 模糊 / 3 记得。"
+                     "打分后会写进「今日复习」，和完整卡片共用一套排期。")
         self._set_feedback("\n".join(lines))
 
         self.mode = "judging"
         self.submit_btn.configure(state="disabled")
+        self.skip_btn.configure(state="disabled")
         for child in self.judge_frame.winfo_children():
             child.destroy()
-        ttk.Button(self.judge_frame, text="下一题", style="Primary.TButton",
+        tk.Label(self.judge_frame, text="这条记得怎么样？", bg=CARD, fg=MUTED,
+                 font=FONT_SMALL).pack(side="left", padx=(0, 10))
+        ttk.Button(self.judge_frame, text="1 忘了", style="Ghost.TButton",
+                   command=lambda: self._grade_cloze(1)).pack(side="left", padx=(0, 6), pady=4)
+        ttk.Button(self.judge_frame, text="2 模糊", style="Ghost.TButton",
+                   command=lambda: self._grade_cloze(2)).pack(side="left", padx=(0, 6), pady=4)
+        ttk.Button(self.judge_frame, text="3 记得", style="Primary.TButton",
+                   command=lambda: self._grade_cloze(3)).pack(side="left", pady=4)
+
+    def _grade_cloze(self, grade):
+        """把这条挖空写进复习计划；写一次就锁住，防止连点改乱间隔。"""
+        if self.mode != "judging" or not self.current or self.cloze_graded:
+            return
+        if _row_get(self.current, "qtype") != "挖空":
+            return
+        question = self.current
+        result = db.apply_review(question["kp_id"], grade)
+        self.cloze_graded = True
+        from srs import describe
+        names = {1: "忘了", 2: "模糊", 3: "记得"}
+        note = f"✓ 已记为「{names.get(grade, grade)}」"
+        if result:
+            note += f"，下次复习：{describe(result[0])}"
+        note += "。这条已经计入今日复习，回「今日复习」能看到进度变化。"
+        self._append_feedback(note)
+        for child in self.judge_frame.winfo_children():
+            child.destroy()
+        ttk.Button(self.judge_frame, text="下一题 ▶", style="Primary.TButton",
                    command=self._next).pack(side="left", pady=4)
+        try:
+            self.app.tab_review._update_stat()
+        except Exception:
+            pass
+        try:
+            self.app.tab_stats.refresh()
+        except Exception:
+            pass
+
+    def _append_feedback(self, text):
+        self.feedback.configure(state="normal")
+        self.feedback.insert("end", "\n\n" + text)
+        self.feedback.see("end")
+        self.feedback.configure(state="disabled")
 
     def _next(self):
         self.position += 1

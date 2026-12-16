@@ -122,7 +122,8 @@ def make(point):
 
     # 只保留含术语的那一句；同一句里出现两次就都挖掉，免得后一次把答案露出来
     blank = blank_for(term)
-    body = _focus_sentence(content, term).replace(term, blank)
+    sentence = _focus_sentence(content, term)
+    body = sentence.replace(term, blank)
     blanks = body.count(blank)
     unit = "个字符" if term.isascii() else "个字"
     if blanks == 1:
@@ -132,9 +133,11 @@ def make(point):
     return {
         "question": f"{tip}\n{body}",
         "answer": term,
+        "content": sentence,
         "chapter": point["chapter"] if "chapter" in point.keys() else "",
         "page": point["page_no"] if "page_no" in point.keys() else None,
         "kp_id": point["id"],
+        "due": False,
         "qtype": "挖空",
     }
 
@@ -146,17 +149,19 @@ def build(book_id, chapter=None, limit=10):
     import db
 
     points = list(db.list_knowledge(book_id, chapter=chapter))
-    random.shuffle(points)                   # 每次打开都从不同句子开始，别老是同三条
-    if chapter is None:
-        # 不指定章节时优先取还没排进复习队列的，避免和「今日复习」重复
-        due_ids = {row["id"] for row in db.due_points(book_id, limit=999)}
-        fresh = [row for row in points if row["id"] not in due_ids]
-        points = fresh + [row for row in points if row["id"] in due_ids]
+    today = db.today()
+    # 先复习今天到期的，再拿新内容热身；到期队列按重点优先，同档里保持随机
+    due = [row for row in points if not row["due_date"] or row["due_date"] <= today]
+    due_ids = {row["id"] for row in due}
+    fresh = [row for row in points if row["id"] not in due_ids]
+    due.sort(key=lambda row: (-int(row["is_key"] or 0), row["due_date"] or "", row["id"]))
+    random.shuffle(fresh)
 
     items = []
-    for point in points:
+    for point in due + fresh:
         item = make(point)
         if item:
+            item["due"] = not point["due_date"] or point["due_date"] <= today
             items.append(item)
         if len(items) >= limit:
             break
